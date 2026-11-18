@@ -1,0 +1,21 @@
+# Build output
+build/
+.gradle/
+
+# Runtime data — downloaded game files, profiles, and ACCOUNT TOKENS (never commit)
+run/
+
+# Bundled mod/content (third-party jars — not ours to redistribute)
+reality-content/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# OS
+Thumbs.db
+.DS_Store
+
+# Personal application text (not part of the project)
+mojang-application.txt

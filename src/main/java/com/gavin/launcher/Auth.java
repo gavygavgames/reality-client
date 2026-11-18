@@ -1,0 +1,201 @@
+package com.gavin.launcher;
+
+import com.google.gson.Gson;
+import com.google.gson.JsonObject;
+
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+
+/**
+ * Microsoft / Xbox / Minecraft sign-in using the OAuth2 <b>device code flow</b>.
+ *
+ * <p>The launcher never handles the password: it shows a short code, the user signs
+ * in at microsoft.com/link in their own browser, and we poll until Microsoft hands
+ * back a token. We then walk the chain MS token -> Xbox Live -> XSTS -> Minecraft,
+ * ending with a Minecraft access token + the player's real name and UUID.
+ *
+ * <p>Needs a free Azure "application (client) ID": a public-client app that allows
+ * device-code flow and the {@code XboxLive.signin} scope.
+ */
+public final class Auth {
+
+    private static final Gson GSON = new Gson();
+    private static final HttpClient HTTP = HttpClient.newHttpClient();
+
+    private static final String DEVICE_CODE =
+            "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode";
+    private static final String TOKEN =
+            "https://login.microsoftonline.com/consumers/oauth2/v2.0/token";
+    private static final String SCOPE = "XboxLive.signin offline_access";
+
+    /** What the user must do to sign in (shown in the GUI). */
+    public static final class DeviceCode {
+        public String deviceCode, userCode, verificationUri;
+        public int interval = 5, expiresIn = 900;
+    }
+
+    /** A ready-to-launch online session. */
+    public static final class Session {
+        public final String name, uuid, accessToken, xuid, refreshToken;
+        Session(String name, String uuid, String accessToken, String xuid, String refreshToken) {
+            this.name = name; this.uuid = uuid; this.accessToken = accessToken;
+            this.xuid = xuid; this.refreshToken = refreshToken;
+        }
+    }
+
+    public interface Progress { void say(String msg); }
+
+    // ------------------------------------------------------------- step 1: device code
+
+    public static DeviceCode startDeviceCode(String clientId) throws Exception {
+        String body = form("client_id", clientId, "scope", SCOPE);
+        JsonObject r = postForm(DEVICE_CODE, body);
+        DeviceCode dc = new DeviceCode();
+        dc.deviceCode = r.get("device_code").getAsString();
+        dc.userCode = r.get("user_code").getAsString();
+        dc.verificationUri = r.get("verification_uri").getAsString();
+        if (r.has("interval")) dc.interval = r.get("interval").getAsInt();
+        if (r.has("expires_in")) dc.expiresIn = r.get("expires_in").getAsInt();
+        return dc;
+    }
+
+    /** Polls Microsoft until the user finishes signing in, then completes the whole chain. */
+    public static Session pollForToken(String clientId, DeviceCode dc, Progress progress) throws Exception {
+        int interval = dc.interval;
+        long deadline = System.currentTimeMillis() + dc.expiresIn * 1000L;
+        while (System.currentTimeMillis() < deadline) {
+            Thread.sleep(interval * 1000L);
+            String body = form(
+                    "grant_type", "urn:ietf:params:oauth:grant-type:device_code",
+                    "client_id", clientId,
+                    "device_code", dc.deviceCode);
+            HttpResponse<String> resp = rawPostForm(TOKEN, body);
+            JsonObject r = GSON.fromJson(resp.body(), JsonObject.class);
+            if (resp.statusCode() == 200) {
+                return completeChain(r.get("access_token").getAsString(),
+                        r.get("refresh_token").getAsString(), progress);
+            }
+            String err = r.has("error") ? r.get("error").getAsString() : "unknown";
+            switch (err) {
+                case "authorization_pending" -> { /* keep waiting */ }
+                case "slow_down" -> interval += 5;
+                case "authorization_declined" -> throw new RuntimeException("Sign-in was declined.");
+                case "expired_token" -> throw new RuntimeException("The code expired. Try again.");
+                default -> throw new RuntimeException("Sign-in failed: " + err);
+            }
+        }
+        throw new RuntimeException("Timed out waiting for sign-in.");
+    }
+
+    // ------------------------------------------------------------- refresh (silent re-login)
+
+    public static Session refresh(String clientId, String refreshToken, Progress progress) throws Exception {
+        String body = form(
+                "grant_type", "refresh_token",
+                "client_id", clientId,
+                "refresh_token", refreshToken,
+                "scope", SCOPE);
+        JsonObject r = postForm(TOKEN, body);
+        String newRefresh = r.has("refresh_token") ? r.get("refresh_token").getAsString() : refreshToken;
+        return completeChain(r.get("access_token").getAsString(), newRefresh, progress);
+    }
+
+    // ------------------------------------------------------------- MS -> Xbox -> XSTS -> Minecraft
+
+    private static Session completeChain(String msAccessToken, String refreshToken, Progress p) throws Exception {
+        say(p, "Signing in to Xbox Live…");
+        JsonObject xbl = postJson("https://user.auth.xboxlive.com/user/authenticate",
+                "{\"Properties\":{\"AuthMethod\":\"RPS\",\"SiteName\":\"user.auth.xboxlive.com\","
+              + "\"RpsTicket\":\"d=" + msAccessToken + "\"},"
+              + "\"RelyingParty\":\"http://auth.xboxlive.com\",\"TokenType\":\"JWT\"}");
+        String xblToken = xbl.get("Token").getAsString();
+        String uhs = xbl.getAsJsonObject("DisplayClaims").getAsJsonArray("xui")
+                .get(0).getAsJsonObject().get("uhs").getAsString();
+
+        say(p, "Authorizing (XSTS)…");
+        HttpResponse<String> xstsResp = rawPostJson("https://xsts.auth.xboxlive.com/xsts/authorize",
+                "{\"Properties\":{\"SandboxId\":\"RETAIL\",\"UserTokens\":[\"" + xblToken + "\"]},"
+              + "\"RelyingParty\":\"rp://api.minecraftservices.com/\",\"TokenType\":\"JWT\"}");
+        if (xstsResp.statusCode() == 401) {
+            JsonObject e = GSON.fromJson(xstsResp.body(), JsonObject.class);
+            long xerr = e.has("XErr") ? e.get("XErr").getAsLong() : 0;
+            throw new RuntimeException(switch ((int) xerr) {
+                case (int) 2148916233L -> "This Microsoft account has no Xbox profile. Sign in once at xbox.com first.";
+                case (int) 2148916238L -> "This looks like a child account; it must be added to a Family to play.";
+                default -> "Xbox authorization failed (XErr " + xerr + ").";
+            });
+        }
+        JsonObject xsts = GSON.fromJson(xstsResp.body(), JsonObject.class);
+        String xstsToken = xsts.get("Token").getAsString();
+        String xuid = "0";
+        try {
+            xuid = xsts.getAsJsonObject("DisplayClaims").getAsJsonArray("xui")
+                    .get(0).getAsJsonObject().get("xid").getAsString();
+        } catch (Exception ignored) { }
+
+        say(p, "Logging in to Minecraft…");
+        JsonObject mc = postJson("https://api.minecraftservices.com/authentication/login_with_xbox",
+                "{\"identityToken\":\"XBL3.0 x=" + uhs + ";" + xstsToken + "\"}");
+        String mcToken = mc.get("access_token").getAsString();
+
+        say(p, "Fetching your profile…");
+        HttpResponse<String> prof = HTTP.send(
+                HttpRequest.newBuilder(URI.create("https://api.minecraftservices.com/minecraft/profile"))
+                        .header("Authorization", "Bearer " + mcToken).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+        if (prof.statusCode() == 404) {
+            throw new RuntimeException("This account doesn't own Minecraft: Java Edition.");
+        }
+        JsonObject profile = GSON.fromJson(prof.body(), JsonObject.class);
+        String name = profile.get("name").getAsString();
+        String uuid = profile.get("id").getAsString(); // 32 hex, no dashes
+
+        say(p, "Signed in as " + name);
+        return new Session(name, uuid, mcToken, xuid, refreshToken);
+    }
+
+    // ------------------------------------------------------------- tiny HTTP helpers
+
+    private static void say(Progress p, String msg) { if (p != null) p.say(msg); }
+
+    private static String form(String... kv) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < kv.length; i += 2) {
+            if (i > 0) sb.append('&');
+            sb.append(URLEncoder.encode(kv[i], StandardCharsets.UTF_8)).append('=')
+              .append(URLEncoder.encode(kv[i + 1], StandardCharsets.UTF_8));
+        }
+        return sb.toString();
+    }
+
+    private static JsonObject postForm(String url, String body) throws Exception {
+        HttpResponse<String> r = rawPostForm(url, body);
+        if (r.statusCode() / 100 != 2) throw new RuntimeException("HTTP " + r.statusCode() + ": " + r.body());
+        return GSON.fromJson(r.body(), JsonObject.class);
+    }
+
+    private static HttpResponse<String> rawPostForm(String url, String body) throws Exception {
+        return HTTP.send(HttpRequest.newBuilder(URI.create(url))
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .POST(HttpRequest.BodyPublishers.ofString(body)).build(),
+                HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static JsonObject postJson(String url, String json) throws Exception {
+        HttpResponse<String> r = rawPostJson(url, json);
+        if (r.statusCode() / 100 != 2) throw new RuntimeException("HTTP " + r.statusCode() + ": " + r.body());
+        return GSON.fromJson(r.body(), JsonObject.class);
+    }
+
+    private static HttpResponse<String> rawPostJson(String url, String json) throws Exception {
+        return HTTP.send(HttpRequest.newBuilder(URI.create(url))
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(json)).build(),
+                HttpResponse.BodyHandlers.ofString());
+    }
+}
