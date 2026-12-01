@@ -23,6 +23,14 @@ public final class Config {
     public String skinPath = "";          // a PNG shown as your launcher avatar
     public String selectedProfile = "";    // name of the active profile
 
+    // ---- launcher preferences (Settings tab) ----
+    public int defaultRamMb = 4096;        // default RAM for new profiles
+    public String javaPath = "";           // override java executable (folder or java(.exe)); empty = bundled JDK
+    public java.util.Map<String, String> javaByVersion = new java.util.HashMap<>(); // per-MC-version Java path
+    public String accentColor = "";        // theme accent hex e.g. "EF4444"; empty = default red
+    public boolean minimizeOnPlay = false; // minimize the launcher window when a game starts
+    public boolean askAccountOnPlay = true; // ask which Microsoft account to play as each time
+
     // ---- Reality SMP branding (editable in Settings) ----
     public String serverAddress = "";      // the Reality SMP IP / address
     public String smpAbout = "Welcome to the Reality SMP — our survival world. "
@@ -35,6 +43,25 @@ public final class Config {
     public String activeAccount = "";         // name of the signed-in account in use
 
     public List<Profile> profiles = new ArrayList<>();
+
+    // ---- hosted servers (Dawn-style local hosting) ----
+    public List<Server> servers = new ArrayList<>();
+    public boolean eulaAccepted = false;   // accept the Minecraft EULA once for hosting
+
+    /** One hosted server: its own version, loader, RAM and folder under run/server/<name>. */
+    public static final class Server {
+        public String name;
+        public String version = "26.3";
+        public String loader = "fabric";   // "vanilla" or "fabric"
+        public int ramMb = 4096;
+        public int port = 25565;           // the port the server listens on
+        public String bindIp = "";         // address to bind to; "" = all networks (the usual choice)
+        public boolean tunnel = false;     // expose worldwide via a playit.gg tunnel
+        public Server() { }
+        public Server(String name, String version, String loader, int ramMb) {
+            this.name = name; this.version = version; this.loader = loader; this.ramMb = ramMb;
+        }
+    }
 
     /** A signed-in Microsoft account. We keep only the refresh token, never a password. */
     public static final class Account {
@@ -54,6 +81,8 @@ public final class Config {
         public String loader = "vanilla";  // "vanilla" or "fabric"
         public int ramMb = 4096;
         public String gameDir;             // relative to run/, e.g. "profiles/Main"
+        public String javaPath = "";       // optional Java override for this version (empty = default/bundled)
+        public String bannerPath = "";     // optional custom banner image shown on the profile card
 
         public Profile() { }
         public Profile(String name, String version, String loader, int ramMb) {
@@ -73,6 +102,7 @@ public final class Config {
                 Config c = GSON.fromJson(Files.readString(FILE), Config.class);
                 if (c != null) {
                     if (c.profiles == null) c.profiles = new ArrayList<>();
+                    if (c.servers == null) c.servers = new ArrayList<>();
                     c.ensureDefaults();
                     return c;
                 }
@@ -98,6 +128,7 @@ public final class Config {
     // ------------------------------------------------------------- helpers
 
     private void ensureDefaults() {
+        if (javaByVersion == null) javaByVersion = new java.util.HashMap<>();
         if (profiles.isEmpty()) {
             profiles.add(new Profile("Main", "26.2", "vanilla", 4096));
         }

@@ -65,6 +65,56 @@ public final class Launcher {
     interface ProgressListener { void update(String phase, int done, int total); }
     static volatile ProgressListener progressListener = null;
 
+    /** Optional Java override from Settings (a java/java.exe, or a JDK/JRE folder). Empty = bundled JDK. */
+    public static volatile String javaOverride = "";
+
+    /** Per-launch Java override (set on the launch thread for a profile's own Java). Beats the global one. */
+    public static final ThreadLocal<String> JAVA_OVERRIDE_LOCAL = new ThreadLocal<>();
+
+    /** The java executable to launch the game with: per-profile override, else Settings, else this JVM's. */
+    private static String javaExecutable() {
+        String local = JAVA_OVERRIDE_LOCAL.get();
+        String o = (local != null && !local.isBlank()) ? local.trim()
+                : (javaOverride == null ? "" : javaOverride.trim());
+        if (!o.isEmpty()) {
+            Path p = Path.of(o);
+            if (Files.isDirectory(p)) {                      // a JDK/JRE home → <home>/bin/java[.exe]
+                Path exe = p.resolve("bin").resolve(OS.equals("windows") ? "java.exe" : "java");
+                if (Files.exists(exe)) return exe.toString();
+            } else if (Files.exists(p)) {                    // a direct java/java.exe
+                return p.toString();
+            }
+            System.out.println("(Java override \"" + o + "\" not found — using the bundled JDK)");
+        }
+        return Path.of(System.getProperty("java.home"), "bin",
+                OS.equals("windows") ? "java.exe" : "java").toString();
+    }
+
+    /**
+     * Disables launcher-specific mods that only work under their own launcher and would
+     * crash the game here — currently Dawn's Feather client ({@code dawn-client.jar}),
+     * which Dawn re-injects into its profiles. We rename it to {@code .disabled} before
+     * every launch, so a profile shared with Dawn still starts cleanly in Reality Client.
+     */
+    private static void disableIncompatibleMods(java.nio.file.Path modsDir) {
+        if (!Files.isDirectory(modsDir)) return;
+        try (java.util.stream.Stream<java.nio.file.Path> s = Files.list(modsDir)) {
+            for (java.nio.file.Path p : s.toList()) {
+                String n = p.getFileName().toString().toLowerCase(Locale.ROOT);
+                if (!n.endsWith(".jar")) continue;
+                if (n.startsWith("dawn-client") || n.equals("feather.jar")) {
+                    try {
+                        Files.move(p, p.resolveSibling(p.getFileName().toString() + ".disabled"),
+                                java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                        System.out.println("  (disabled incompatible mod: " + p.getFileName() + ")");
+                    } catch (Exception e) {
+                        System.out.println("  (couldn't disable " + p.getFileName() + ": " + e.getMessage() + ")");
+                    }
+                }
+            }
+        } catch (Exception ignored) { }
+    }
+
     /** Every running game process — so closing the launcher closes the game(s). */
     private static final java.util.List<Process> RUNNING = new java.util.concurrent.CopyOnWriteArrayList<>();
     /** Running games keyed by an instance key (e.g. profile name) so one can be stopped. */
@@ -310,7 +360,13 @@ public final class Launcher {
             });
         }
         pool.shutdown();
-        pool.awaitTermination(30, TimeUnit.MINUTES);
+        try {
+            pool.awaitTermination(30, TimeUnit.MINUTES);
+        } catch (InterruptedException cancel) {
+            pool.shutdownNow();                 // Stop pressed mid-download → abort
+            Thread.currentThread().interrupt();
+            throw cancel;
+        }
         System.out.println("  assets ok");
     }
 
@@ -381,6 +437,7 @@ public final class Launcher {
 
         // Fabric profiles: guarantee Fabric API + any mod dependencies are present
         if (fabric != null) {
+            disableIncompatibleMods(gameDir.resolve("mods"));
             System.out.println("== Checking Fabric API + mod dependencies ==");
             Mods.ensureDependencies(gameDir.resolve("mods"), version);
         }
@@ -412,12 +469,32 @@ public final class Launcher {
         );
 
         List<String> command = new ArrayList<>();
-        command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
+        command.add(javaExecutable());
 
         if (ramMb > 0) {                 // RAM slider
             command.add("-Xmx" + ramMb + "m");
             command.add("-Xms" + Math.min(ramMb, 512) + "m");
         }
+
+        // Performance flags: Aikar's well-tested G1GC tuning for smoother frame times.
+        command.add("-XX:+UseG1GC");
+        command.add("-XX:+ParallelRefProcEnabled");
+        command.add("-XX:MaxGCPauseMillis=200");
+        command.add("-XX:+UnlockExperimentalVMOptions");
+        command.add("-XX:+DisableExplicitGC");
+        command.add("-XX:+AlwaysPreTouch");
+        command.add("-XX:G1NewSizePercent=30");
+        command.add("-XX:G1MaxNewSizePercent=40");
+        command.add("-XX:G1HeapRegionSize=8M");
+        command.add("-XX:G1ReservePercent=20");
+        command.add("-XX:G1HeapWastePercent=5");
+        command.add("-XX:G1MixedGCCountTarget=4");
+        command.add("-XX:InitiatingHeapOccupancyPercent=15");
+        command.add("-XX:G1MixedGCLiveThresholdPercent=90");
+        command.add("-XX:G1RSetUpdatingPauseTimePercent=5");
+        command.add("-XX:SurvivorRatio=32");
+        command.add("-XX:+PerfDisableSharedMem");
+        command.add("-XX:MaxTenuringThreshold=1");
 
         // JVM arguments (1.13+ provide them; older versions get sensible defaults)
         if (v.has("arguments")) {
@@ -445,6 +522,9 @@ public final class Launcher {
             }
         }
 
+        if (Thread.currentThread().isInterrupted()) {   // Stop pressed before the game spawned
+            throw new InterruptedException("Launch cancelled");
+        }
         System.out.println("== Launching " + version + (fabric != null ? " + Fabric" : "")
                 + " as " + name + (session != null ? " (online) ==" : " (offline) =="));
         ProcessBuilder pb = new ProcessBuilder(command)

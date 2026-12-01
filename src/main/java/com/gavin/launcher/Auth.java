@@ -28,6 +28,8 @@ public final class Auth {
 
     private static final String DEVICE_CODE =
             "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode";
+    private static final String AUTHORIZE =
+            "https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize";
     private static final String TOKEN =
             "https://login.microsoftonline.com/consumers/oauth2/v2.0/token";
     private static final String SCOPE = "XboxLive.signin offline_access";
@@ -90,6 +92,89 @@ public final class Auth {
         }
         throw new RuntimeException("Timed out waiting for sign-in.");
     }
+
+    // ------------------------------------------------------------- interactive (browser) sign-in
+
+    /**
+     * Interactive sign-in via the OAuth2 <b>authorization-code flow (PKCE)</b> with a
+     * loopback redirect. Opens the system browser with {@code prompt=select_account}, so
+     * you choose WHICH Microsoft email to use every time — like Dawn. A tiny local HTTP
+     * server catches the redirect. Throws if the browser/redirect can't be used, so the
+     * caller can fall back to the device-code flow.
+     */
+    public static Session signInInteractive(String clientId, Progress p) throws Exception {
+        // PKCE verifier + challenge
+        byte[] vb = new byte[64];
+        new java.security.SecureRandom().nextBytes(vb);
+        String verifier = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(vb);
+        String challenge = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(
+                java.security.MessageDigest.getInstance("SHA-256")
+                        .digest(verifier.getBytes(StandardCharsets.US_ASCII)));
+
+        com.sun.net.httpserver.HttpServer server =
+                com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        int port = server.getAddress().getPort();
+        String redirect = "http://localhost:" + port;
+        java.util.concurrent.CompletableFuture<String> codeFuture = new java.util.concurrent.CompletableFuture<>();
+
+        server.createContext("/", ex -> {
+            String code = null, err = null;
+            String q = ex.getRequestURI().getQuery();
+            if (q != null) for (String kv : q.split("&")) {
+                int i = kv.indexOf('=');
+                if (i < 0) continue;
+                String k = kv.substring(0, i);
+                String val = java.net.URLDecoder.decode(kv.substring(i + 1), StandardCharsets.UTF_8);
+                if (k.equals("code")) code = val;
+                else if (k.equals("error_description")) err = val;
+                else if (k.equals("error") && err == null) err = val;
+            }
+            boolean ok = code != null;
+            String html = "<!doctype html><html><body style='font-family:system-ui,sans-serif;"
+                    + "background:#121316;color:#e8e8ea;text-align:center;padding-top:64px'>"
+                    + "<h2 style='color:" + (ok ? "#36c26b" : "#e23b3b") + "'>"
+                    + (ok ? "Signed in to Reality Client ✔" : "Sign-in failed") + "</h2>"
+                    + "<p>You can close this tab and go back to Reality Client.</p></body></html>";
+            byte[] b = html.getBytes(StandardCharsets.UTF_8);
+            ex.getResponseHeaders().add("Content-Type", "text/html; charset=utf-8");
+            ex.sendResponseHeaders(200, b.length);
+            try (var os = ex.getResponseBody()) { os.write(b); }
+            if (ok) codeFuture.complete(code);
+            else codeFuture.completeExceptionally(new RuntimeException(err != null ? err : "cancelled"));
+        });
+        server.start();
+        try {
+            String url = AUTHORIZE
+                    + "?client_id=" + enc(clientId)
+                    + "&response_type=code"
+                    + "&redirect_uri=" + enc(redirect)
+                    + "&response_mode=query"
+                    + "&scope=" + enc(SCOPE)
+                    + "&prompt=select_account"
+                    + "&code_challenge=" + challenge
+                    + "&code_challenge_method=S256";
+            say(p, "Opening your browser — pick which Microsoft account to use…");
+            if (!java.awt.Desktop.isDesktopSupported()
+                    || !java.awt.Desktop.getDesktop().isSupported(java.awt.Desktop.Action.BROWSE)) {
+                throw new RuntimeException("no system browser");
+            }
+            java.awt.Desktop.getDesktop().browse(URI.create(url));
+            String code = codeFuture.get(5, java.util.concurrent.TimeUnit.MINUTES);
+            JsonObject r = postForm(TOKEN, form(
+                    "client_id", clientId,
+                    "grant_type", "authorization_code",
+                    "code", code,
+                    "redirect_uri", redirect,
+                    "code_verifier", verifier,
+                    "scope", SCOPE));
+            return completeChain(r.get("access_token").getAsString(),
+                    r.get("refresh_token").getAsString(), p);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private static String enc(String s) { return URLEncoder.encode(s, StandardCharsets.UTF_8); }
 
     // ------------------------------------------------------------- refresh (silent re-login)
 

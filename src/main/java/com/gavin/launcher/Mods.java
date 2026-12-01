@@ -53,6 +53,10 @@ public final class Mods {
                 String id = normalize(raw);
                 if (id == null || id.isBlank() || !handled.add(id)) continue;
                 if (BUILTIN.contains(id) || present.contains(id)) continue;
+                // Fabric API sub-modules (fabric-*-vN, fabric-api-base, …) ship inside the single
+                // fabric-api jar we always ensure — never separate Modrinth projects. Skipping them
+                // avoids ~a dozen failing API lookups on every launch.
+                if (id.startsWith("fabric-") && !id.equals("fabric-api")) continue;
 
                 Resolved r = resolve(id, mcVersion);
                 if (r == null) {
@@ -107,6 +111,73 @@ public final class Mods {
         return n.replace(".jar.disabled", "").replace(".jar", "");
     }
 
+    /** The mod's fabric id, or "" if it isn't a Fabric mod. */
+    public static String modId(Path jar) {
+        JsonObject m = readModJson(jar);
+        return (m != null && m.has("id")) ? m.get("id").getAsString() : "";
+    }
+
+    /** The mod's display name (no version), or the filename if it isn't a Fabric mod. */
+    public static String modName(Path jar) {
+        JsonObject m = readModJson(jar);
+        if (m == null) return stripExt(jar.getFileName().toString());
+        if (m.has("name")) return m.get("name").getAsString();
+        if (m.has("id")) return m.get("id").getAsString();
+        return stripExt(jar.getFileName().toString());
+    }
+
+    /** The mod's declared version, or "". */
+    public static String modVersion(Path jar) {
+        JsonObject m = readModJson(jar);
+        return (m != null && m.has("version")) ? m.get("version").getAsString() : "";
+    }
+
+    /** The mod's author(s) joined with commas, or "". */
+    public static String modAuthor(Path jar) {
+        JsonObject m = readModJson(jar);
+        if (m == null || !m.has("authors") || !m.get("authors").isJsonArray()) return "";
+        List<String> names = new ArrayList<>();
+        for (JsonElement e : m.getAsJsonArray("authors")) {
+            if (e.isJsonPrimitive()) names.add(e.getAsString());
+            else if (e.isJsonObject() && e.getAsJsonObject().has("name"))
+                names.add(e.getAsJsonObject().get("name").getAsString());
+        }
+        return String.join(", ", names);
+    }
+
+    /** "Modrinth" if the jar's metadata links to modrinth.com, else "Custom". */
+    public static String modSource(Path jar) {
+        JsonObject m = readModJson(jar);
+        if (m != null && m.has("contact") && m.get("contact").isJsonObject()) {
+            JsonObject c = m.getAsJsonObject("contact");
+            for (String k : c.keySet()) {
+                try { if (c.get(k).getAsString().toLowerCase().contains("modrinth.com")) return "Modrinth"; }
+                catch (Exception ignored) { }
+            }
+        }
+        return "Custom";
+    }
+
+    /**
+     * Check Modrinth for a newer build of this jar (matched by its mod id) for mcVersion.
+     * If a different (newer) file is available, downloads it, removes the old jar, and
+     * returns the new filename. Returns null if there's nothing newer or no match.
+     */
+    public static String updateMod(Path jar, Path modsDir, String mcVersion) throws Exception {
+        JsonObject m = readModJson(jar);
+        if (m == null || !m.has("id")) return null;
+        Resolved r = resolve(m.get("id").getAsString(), mcVersion);
+        if (r == null) return null;
+        String current = jar.getFileName().toString().replace(".disabled", "");
+        if (current.equals(r.filename)) return null;      // already the newest build
+        Path dest = modsDir.resolve(r.filename);
+        if (Files.exists(dest)) return null;
+        Launcher.download(r.url, dest, null);
+        Files.deleteIfExists(jar);
+        ensureDependencies(modsDir, mcVersion);
+        return r.filename;
+    }
+
     /** The mod's own icon image (from its fabric.mod.json "icon"), or null. */
     public static java.awt.image.BufferedImage iconImage(Path jar) {
         try (ZipFile zf = new ZipFile(jar.toFile())) {
@@ -133,12 +204,24 @@ public final class Mods {
         }
     }
 
+    /** Cache of parsed fabric.mod.json keyed by jar path + last-modified, so the Content tab
+     *  (which reads id/name/version/author/source per mod) opens each jar once, not ~5×. */
+    private static final java.util.Map<String, JsonObject> MOD_JSON_CACHE =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
     private static JsonObject readModJson(Path jar) {
-        try (ZipFile zf = new ZipFile(jar.toFile())) {
-            ZipEntry e = zf.getEntry("fabric.mod.json");
-            if (e == null) return null;
-            try (InputStream in = zf.getInputStream(e)) {
-                return GSON.fromJson(new String(in.readAllBytes(), StandardCharsets.UTF_8), JsonObject.class);
+        try {
+            String key = jar.toString() + "|" + Files.getLastModifiedTime(jar).toMillis();
+            JsonObject cached = MOD_JSON_CACHE.get(key);
+            if (cached != null) return cached;
+            try (ZipFile zf = new ZipFile(jar.toFile())) {
+                ZipEntry e = zf.getEntry("fabric.mod.json");
+                if (e == null) return null;
+                try (InputStream in = zf.getInputStream(e)) {
+                    JsonObject o = GSON.fromJson(new String(in.readAllBytes(), StandardCharsets.UTF_8), JsonObject.class);
+                    if (o != null) MOD_JSON_CACHE.put(key, o);
+                    return o;
+                }
             }
         } catch (Exception ex) {
             return null;
@@ -185,14 +268,25 @@ public final class Mods {
             "sodium", "lithium", "ferrite-core", "entityculling", "immediatelyfast", "modernfix"
     };
 
-    /** Download the optimization pack (+ its deps) into modsDir for this MC version. */
-    public static void installOptimizationPack(Path modsDir, String mcVersion) throws Exception {
+    /** Download the optimization pack (+ its deps) into modsDir for this MC version.
+     *  Skips any perf mod already installed so re-running never creates a duplicate
+     *  (two Sodiums = a crash). Returns how many were newly added. */
+    public static int installOptimizationPack(Path modsDir, String mcVersion) throws Exception {
         Files.createDirectories(modsDir);
+        Set<String> present = new HashSet<>();
+        List<String> needed = new ArrayList<>();
+        scanInstalled(modsDir, present, needed);
+        int added = 0;
         for (String slug : OPTIMIZATION) {
-            try { System.out.println("  + " + installMod(slug, modsDir, mcVersion)); }
+            if (present.contains(slug) || present.contains(slug.replace("-", ""))) {
+                System.out.println("  " + slug + " already installed");
+                continue;
+            }
+            try { System.out.println("  + " + installMod(slug, modsDir, mcVersion)); added++; }
             catch (Exception ex) { System.out.println("  (skipped " + slug + ": " + ex.getMessage() + ")"); }
         }
         ensureDependencies(modsDir, mcVersion);
+        return added;
     }
 
     /** Download a Modrinth mod (by slug) for this MC version into modsDir. Returns the filename. */

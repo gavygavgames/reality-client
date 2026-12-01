@@ -34,16 +34,28 @@ import java.util.stream.Stream;
 public final class LauncherGui {
 
     // --- dark theme ---
-    private static final Color BG       = new Color(0x1E2127);
-    private static final Color PANEL    = new Color(0x2A2E37);
-    private static final Color FIELD    = new Color(0x343A44);
-    private static final Color TEXT     = new Color(0xE6E6E6);
-    private static final Color MUTED    = new Color(0x9AA0AA);
-    private static final Color ACCENT   = new Color(0xEF4444);  // Reality red
-    private static final Color LINE     = new Color(0x3A3F4A);
-    private static final Color SIDEBAR  = new Color(0x17191E);  // darker rail
-    private static final Color SEL      = new Color(0x2E333C);  // active nav item
-    private static final Color SELHOVER = new Color(0x262A32);  // hovered nav item
+    private static final Color BG       = new Color(0x1A1C22);  // base (a touch lifted, less gloomy)
+    private static final Color PANEL    = new Color(0x272B36);  // cards: warmer, lighter
+    private static final Color FIELD    = new Color(0x333948);
+    private static final Color TEXT     = new Color(0xF2F3F6);  // brighter text
+    private static final Color MUTED    = new Color(0xA6ADBA);
+    private static Color ACCENT         = new Color(0xF43F5E);  // vibrant Reality rose-red (themable)
+    private static Color ACCENT2        = new Color(0x8B5CF6);  // secondary accent for gradients (violet)
+    private static final Color LINE     = new Color(0x3C4150);
+    private static final Color SIDEBAR  = new Color(0x15161B);  // darker rail
+    private static final Color SEL      = new Color(0x32374A);  // active nav item (hint of accent)
+    private static final Color SELHOVER = new Color(0x282C38);  // hovered nav item
+
+    private static final Color GREEN    = new Color(0x4CAF50);  // running / installed indicator
+    private static final Color GREEN_DK = new Color(0x3C8C40);  // letter tiles / toggle on
+    private static final Color STOP_RED = new Color(0xC0392B);  // Stop button
+
+    /** Cached Font lookup — identical fonts are reused instead of re-allocated on every row/paint. */
+    private static final java.util.Map<String, Font> FONT_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
+    private static Font font(String family, int style, int size) {
+        return FONT_CACHE.computeIfAbsent(family + "|" + style + "|" + size,
+                k -> new Font(family, style, size));
+    }
 
     // Fonts: a clean UI face + a bolder display face for titles (best available on this PC).
     private static final String UI_FAMILY = pickFamily("Segoe UI Variable", "Segoe UI", "Inter", "SansSerif");
@@ -59,6 +71,11 @@ public final class LauncherGui {
     private static final Path ROOT = Path.of("run");
     /** Built-in Azure app so users just click "Add account" — no Azure setup needed. */
     private static final String DEFAULT_CLIENT_ID = "44b9663a-ccbc-48b4-8957-19ebb919a0aa";
+
+    /** This build's version (keep in step with the installer --app-version). */
+    static final String VERSION = "1.8";
+    /** GitHub "owner/repo" to auto-update from. Empty = auto-update off until set. */
+    static final String UPDATE_REPO = "gavygavgames/reality-client";
     private String clientId() {
         String c = config.azureClientId;
         return (c == null || c.isBlank()) ? DEFAULT_CLIENT_ID : c.trim();
@@ -70,32 +87,55 @@ public final class LauncherGui {
     private JFrame frame;
     private JLabel avatar;
     private JTextArea log;
+    private final StringBuilder logBuffer = new StringBuilder();  // console output waiting to be shown
+    private javax.swing.Timer logFlushTimer;                      // batches appends so the game can't flood the UI
+    private static final int LOG_MAX_CHARS = 200_000;             // cap the log pane so it never grows unbounded
     private JProgressBar progress;
 
     private JPanel profileCardHost;
     private JPanel homeProfileHost;
     private int selProfile = 0;
-    private JPanel modCardHost;
-    private int selMod = -1;
-    private JTextField modSearchField;
-    private String modFilter = "";
 
     // Host Server tab
-    private ServerHost serverHost;
-    private JTextArea serverConsole;
+    // Dawn-style multi-server hosting
+    private final java.util.Map<String, ServerHost> serverHosts = new java.util.HashMap<>();
+    private final java.util.Map<String, JTextArea> serverLogs = new java.util.HashMap<>();
+    private CardLayout serverCardLayout;
+    private JPanel serverCards;        // "list" | "console"
+    private JPanel serverListHost;     // scrollable host of server cards
+    private JScrollPane serverConsoleScroll;
+    private JTextArea serverConsole;   // console of the currently-open server
     private JButton serverStartBtn;
-    private JComboBox<String> serverVersionBox;
-    private JComboBox<String> serverLoaderBox;
-    private JSlider serverRam;
-    private JLabel serverRamLabel;
-    private JCheckBox serverEula;
     private JTextField serverCmd;
+    private JLabel serverTitleLabel;
+    private String openServerName;     // which server the console view is showing
+
+    // Dawn-style content manager (mods + resource packs + shaders in one tabbed table)
+    private JPanel contentListHost;  private JLabel contentHeading;
+    private JTextField contentSearch; private String contentFilter = "";
+    private String contentCat = "All";                 // All | Mods | Resource Packs | Shaders | Disabled
+    private final List<JButton> contentCatTabs = new ArrayList<>();
+    // Worlds + Logs tabs
+    private JPanel worldListHost;    private JLabel worldHeading;
+    private JPanel logListHost;      private JLabel logHeading;
+    private JTextArea logView;       private JScrollPane logViewScroll;
+    // profile pickers on the content/worlds/logs tabs, all synced to the active profile
+    private JComboBox<String> contentProfileBox, worldProfileBox, logProfileBox;
+    private boolean syncingProfileBox = false;   // guards the pickers during programmatic refill
 
     // multi-instance: which accounts/profiles are currently in-game
     private final java.util.Set<String> accountsInUse = new java.util.HashSet<>();
     private final java.util.Set<String> profilesRunning = new java.util.HashSet<>();
+    /** Live launch threads by profile name, so Stop can cancel a launch still downloading. */
+    private final java.util.Map<String, Thread> launchThreads = new java.util.concurrent.ConcurrentHashMap<>();
+    /** Cache of loaded profile banner images, keyed by file path (so paint isn't reloading from disk). */
+    private final java.util.Map<String, java.awt.image.BufferedImage> bannerCache = new java.util.concurrent.ConcurrentHashMap<>();
+    /** Banner paths that failed to load, so we don't retry them from disk on every repaint. */
+    private final java.util.Set<String> bannerMisses = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /** Lazy tab construction: builders for tabs not yet created, and the set already built. */
+    private final java.util.Map<String, java.util.function.Supplier<JComponent>> cardBuilders = new java.util.HashMap<>();
+    private final java.util.Set<String> builtCards = new java.util.HashSet<>();
     private int launchingCount = 0;
-    private JLabel modsHeading;
 
     private JLabel accountStatus;
     private JButton signInOutButton;
@@ -110,12 +150,16 @@ public final class LauncherGui {
     private boolean updatingAccounts = false;   // guards combo listeners during programmatic refill
     private JLabel playAccountLabel;
     private JDialog codeDialog;
-
-    private final List<Path> modFiles = new ArrayList<>(); // parallel to modListModel rows
+    private Config.Account pickResult;     // result of the account chooser dialog
+    private boolean pickAddRequested;      // chooser's "Add another account" was clicked
 
     private CardLayout cardLayout;
     private JPanel cards;
     private final List<NavButton> navButtons = new ArrayList<>();
+    private final java.util.Deque<String> navHistory = new java.util.ArrayDeque<>();
+    private String currentCard = "home";
+    private JButton backButton;
+    private JLabel crumbLabel;
 
 
     /** A Dawn-style sidebar nav item: flat, full-width, accent stripe when active. */
@@ -131,7 +175,7 @@ public final class LauncherGui {
             setForeground(MUTED);
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
             setBorder(new EmptyBorder(15, 22, 15, 14));
-            setFont(new Font(DISPLAY_FAMILY, Font.BOLD, 17));
+            setFont(font(DISPLAY_FAMILY, Font.BOLD, 17));
             setMaximumSize(new Dimension(Integer.MAX_VALUE, 56));
             setAlignmentX(Component.LEFT_ALIGNMENT);
         }
@@ -155,7 +199,8 @@ public final class LauncherGui {
 
     /** A flat, rounded, hover-highlighting button (makes Swing look modern). */
     private static final class RoundButton extends JButton {
-        private final Color base;
+        private Color base;
+        void setBase(Color c) { this.base = c; repaint(); }
         RoundButton(String text, Color base) {
             super(text);
             this.base = base;
@@ -193,12 +238,21 @@ public final class LauncherGui {
             Graphics2D g2 = (Graphics2D) g.create();
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             int w = getWidth(), h = getHeight();
-            g2.setPaint(new GradientPaint(0, 0, new Color(0x2B1D22), 0, h, BG));
+            // diagonal base gradient with a hint of warmth
+            g2.setPaint(new GradientPaint(0, 0, new Color(0x2A1A24), w, h, BG));
+            g2.fillRect(0, 0, w, h);
+            // vibrant twin glows: accent (rose) top-left, violet top-right
+            g2.setPaint(new RadialGradientPaint(
+                    new Point2D.Float(w * 0.18f, h * -0.05f), Math.max(w, h) * 0.8f,
+                    new float[]{0f, 1f},
+                    new Color[]{new Color(ACCENT.getRed(), ACCENT.getGreen(), ACCENT.getBlue(), 70),
+                            new Color(ACCENT.getRed(), ACCENT.getGreen(), ACCENT.getBlue(), 0)}));
             g2.fillRect(0, 0, w, h);
             g2.setPaint(new RadialGradientPaint(
-                    new Point2D.Float(w * 0.5f, 0f), Math.max(w, h) * 0.75f,
+                    new Point2D.Float(w * 0.92f, h * 0.02f), Math.max(w, h) * 0.7f,
                     new float[]{0f, 1f},
-                    new Color[]{new Color(239, 68, 68, 60), new Color(239, 68, 68, 0)}));
+                    new Color[]{new Color(ACCENT2.getRed(), ACCENT2.getGreen(), ACCENT2.getBlue(), 55),
+                            new Color(ACCENT2.getRed(), ACCENT2.getGreen(), ACCENT2.getBlue(), 0)}));
             g2.fillRect(0, 0, w, h);
             g2.dispose();
             super.paintComponent(g);
@@ -264,12 +318,114 @@ public final class LauncherGui {
                     for (int row = 0; row < 2; row++) {
                         int yy = (int)(s*0.16) + row * (h + (int)(s*0.1));
                         g2.fillRoundRect((int)(s*0.12), yy, (int)(s*0.76), h, 3, 3);
-                        g2.setColor(new Color(0x4CAF50));
+                        g2.setColor(GREEN);
                         g2.fillOval((int)(s*0.70), yy + h/2 - 2, 4, 4);
                         g2.setColor(c.getForeground());
                     }
                 }
+                case "bedrock" -> {
+                    // a simple isometric block (Bedrock = block game)
+                    int cx = s/2, cy = s/2, w = (int)(s*0.32), hh = (int)(s*0.18);
+                    int[] tx = {cx, cx + w, cx, cx - w};
+                    int[] ty = {cy - hh * 2, cy - hh, cy, cy - hh};
+                    g2.drawPolygon(tx, ty, 4);
+                    g2.drawLine(cx - w, cy - hh, cx - w, cy + hh);
+                    g2.drawLine(cx + w, cy - hh, cx + w, cy + hh);
+                    g2.drawLine(cx, cy, cx, cy + hh * 2);
+                    g2.drawLine(cx - w, cy + hh, cx, cy + hh * 2);
+                    g2.drawLine(cx + w, cy + hh, cx, cy + hh * 2);
+                }
+                case "back" -> {
+                    g2.setStroke(new BasicStroke(Math.max(2f, s*0.14f),
+                            BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                    int cy = s/2;
+                    // arrow shaft
+                    g2.drawLine((int)(s*0.22), cy, (int)(s*0.82), cy);
+                    // arrow head
+                    g2.drawLine((int)(s*0.22), cy, (int)(s*0.46), (int)(s*0.26));
+                    g2.drawLine((int)(s*0.22), cy, (int)(s*0.46), (int)(s*0.74));
+                }
+                case "shaders" -> {
+                    // a half-shaded sphere (light + shadow)
+                    int r = (int)(s*0.36), cx = s/2, cy = s/2;
+                    g2.setStroke(new BasicStroke(Math.max(1.6f, s*0.08f)));
+                    g2.drawOval(cx - r, cy - r, r*2, r*2);
+                    g2.fillArc(cx - r, cy - r, r*2, r*2, 90, 180);
+                }
+                case "textures" -> {
+                    // a checkerboard (texture swatch)
+                    int cell = (int)(s*0.26), ox = (int)(s*0.11), oy = (int)(s*0.11);
+                    for (int i = 0; i < 3; i++)
+                        for (int j = 0; j < 3; j++)
+                            if (((i + j) & 1) == 0) g2.fillRect(ox + i*cell, oy + j*cell, cell, cell);
+                }
+                case "worlds" -> {
+                    // a globe
+                    int r = (int)(s*0.36), cx = s/2, cy = s/2;
+                    g2.setStroke(new BasicStroke(Math.max(1.6f, s*0.08f)));
+                    g2.drawOval(cx - r, cy - r, r*2, r*2);
+                    g2.drawLine(cx - r, cy, cx + r, cy);
+                    g2.drawOval(cx - (int)(r*0.45), cy - r, (int)(r*0.9), r*2);
+                }
+                case "logs" -> {
+                    // a document with lines
+                    int rx = (int)(s*0.20), ry = (int)(s*0.12), w = (int)(s*0.60), h = (int)(s*0.76);
+                    g2.setStroke(new BasicStroke(Math.max(1.6f, s*0.08f)));
+                    g2.drawRoundRect(rx, ry, w, h, 4, 4);
+                    for (int i = 0; i < 3; i++) {
+                        int ly = ry + (int)(h*0.30) + (int)(i * h * 0.22);
+                        g2.drawLine(rx + (int)(w*0.22), ly, rx + (int)(w*0.78), ly);
+                    }
+                }
+                case "close" -> {
+                    g2.setStroke(new BasicStroke(Math.max(2f, s*0.13f),
+                            BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                    g2.drawLine((int)(s*0.28), (int)(s*0.28), (int)(s*0.72), (int)(s*0.72));
+                    g2.drawLine((int)(s*0.72), (int)(s*0.28), (int)(s*0.28), (int)(s*0.72));
+                }
+                case "update" -> {
+                    // two opposing arrows (up / down) = check for updates
+                    g2.setStroke(new BasicStroke(Math.max(1.8f, s*0.10f),
+                            BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                    int lx = (int)(s*0.34), rx2 = (int)(s*0.66);
+                    g2.drawLine(lx, (int)(s*0.18), lx, (int)(s*0.82));          // left shaft
+                    g2.drawLine(lx, (int)(s*0.18), (int)(s*0.22), (int)(s*0.40)); // up head
+                    g2.drawLine(lx, (int)(s*0.18), (int)(s*0.46), (int)(s*0.40));
+                    g2.drawLine(rx2, (int)(s*0.18), rx2, (int)(s*0.82));         // right shaft
+                    g2.drawLine(rx2, (int)(s*0.82), (int)(s*0.54), (int)(s*0.60)); // down head
+                    g2.drawLine(rx2, (int)(s*0.82), (int)(s*0.78), (int)(s*0.60));
+                }
             }
+            g2.dispose();
+        }
+    }
+
+    /** A Dawn-style sliding on/off switch (green when on, grey when off). */
+    private static final class ToggleSwitch extends JComponent {
+        private boolean on;
+        ToggleSwitch(boolean on, Runnable onToggle) {
+            this.on = on;
+            setOpaque(false);
+            setPreferredSize(new Dimension(46, 26));
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            setToolTipText(on ? "Enabled — click to disable" : "Disabled — click to enable");
+            addMouseListener(new java.awt.event.MouseAdapter() {
+                public void mouseClicked(java.awt.event.MouseEvent e) {
+                    ToggleSwitch.this.on = !ToggleSwitch.this.on;
+                    repaint();
+                    if (onToggle != null) onToggle.run();
+                }
+            });
+        }
+        @Override protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            int w = getWidth(), h = getHeight(), d = h - 6;
+            g2.setColor(on ? GREEN_DK : new Color(0x4A4F59));
+            g2.fillRoundRect(0, 3, w, h - 6, h - 6, h - 6);
+            g2.setColor(Color.WHITE);
+            int x = on ? w - d - 3 : 3;
+            g2.fillOval(x, 6, d, d);
             g2.dispose();
         }
     }
@@ -278,12 +434,31 @@ public final class LauncherGui {
         SwingUtilities.invokeLater(() -> new LauncherGui().build());
     }
 
+    /** Named accent presets offered in Settings. */
+    private static final java.util.LinkedHashMap<String, Integer> ACCENTS = new java.util.LinkedHashMap<>() {{
+        put("Reality Red", 0xEF4444);
+        put("Blue",        0x3B82F6);
+        put("Green",       0x22C55E);
+        put("Purple",      0x8B5CF6);
+        put("Orange",      0xF97316);
+        put("Cyan",        0x06B6D4);
+        put("Pink",        0xEC4899);
+    }};
+
+    /** Set the global accent colour from config (hex like "EF4444"); default Reality red. */
+    private void applyAccent() {
+        try {
+            String hex = config.accentColor == null ? "" : config.accentColor.trim().replace("#", "");
+            if (!hex.isEmpty()) ACCENT = new Color(Integer.parseInt(hex, 16));
+        } catch (Exception ignored) { }
+    }
+
     /** Modern flat dark theme (FlatLaf) tuned to our palette + rounded corners. */
     private void setupTheme() {
         try {
             com.formdev.flatlaf.FlatDarkLaf.setup();   // install first...
             // ...then override its defaults with our palette + rounded corners
-            UIManager.put("defaultFont", new Font(UI_FAMILY, Font.PLAIN, 15));  // bigger text everywhere
+            UIManager.put("defaultFont", font(UI_FAMILY, Font.PLAIN, 15));  // bigger text everywhere
             UIManager.put("Button.arc", 14);
             UIManager.put("Component.arc", 12);
             UIManager.put("ProgressBar.arc", 12);
@@ -309,11 +484,15 @@ public final class LauncherGui {
     }
 
     private void build() {
+        applyAccent();                               // theme colour from Settings
+        Launcher.javaOverride = config.javaPath;     // Java override from Settings
         setupTheme();
         frame = new JFrame("Reality Client");
         frame.setIconImage(brandImage());
         frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        frame.setSize(940, 620);
+        // Bigger default window (clamped to the screen so it still fits small laptops).
+        java.awt.Dimension scr = java.awt.Toolkit.getDefaultToolkit().getScreenSize();
+        frame.setSize(Math.min(1180, scr.width - 80), Math.min(760, scr.height - 80));
         frame.setMinimumSize(new Dimension(780, 520));
         frame.setLocationRelativeTo(null);
         frame.getContentPane().setBackground(BG);
@@ -321,14 +500,19 @@ public final class LauncherGui {
         // swappable content pages (with ambient gradient background)
         cardLayout = new CardLayout();
         cards = new BackgroundPanel(cardLayout);
+        // Build only the Home card now; the rest build the first time they're opened (faster startup).
         cards.add(pad(buildHomeCard()), "home");
-        cards.add(pad(buildProfilesTab()), "profiles");
-        cards.add(pad(buildModsTab()), "mods");
-        cards.add(pad(buildServerCard()), "server");
-        cards.add(pad(buildSettingsTab()), "settings");
+        builtCards.add("home");
+        cardBuilders.put("profiles", this::buildProfilesTab);
+        cardBuilders.put("mods",     this::buildModsTab);
+        cardBuilders.put("worlds",   this::buildWorldsTab);
+        cardBuilders.put("logs",     this::buildLogsTab);
+        cardBuilders.put("server",   this::buildServerCard);
+        cardBuilders.put("settings", this::buildSettingsTab);
 
         JPanel main = new JPanel(new BorderLayout());
         main.setBackground(BG);
+        main.add(buildTopBar(), BorderLayout.NORTH);
         main.add(cards, BorderLayout.CENTER);
         main.add(buildPlayBar(), BorderLayout.SOUTH);
 
@@ -346,6 +530,40 @@ public final class LauncherGui {
         String startCard = System.getenv("RC_CARD");
         if (startCard != null && !startCard.isBlank()) showCard(startCard);
         maybeScreenshot();
+        checkForUpdate(false);
+    }
+
+    /**
+     * Ask GitHub Releases if a newer build exists and offer to install it. When
+     * {@code manual} is true (the "Check for updates" button) it also reports when you're
+     * already up to date.
+     */
+    private void checkForUpdate(boolean manual) {
+        new Thread(() -> {
+            Updater.Update u = Updater.check(UPDATE_REPO, VERSION);
+            if (u == null) {
+                if (manual) SwingUtilities.invokeLater(() ->
+                        info("You're on the latest version (" + VERSION + ")."));
+                return;
+            }
+            SwingUtilities.invokeLater(() -> {
+                int r = JOptionPane.showConfirmDialog(frame,
+                        "Reality Client " + u.version() + " is available (you have " + VERSION + ").\n"
+                                + "Download and install it now?",
+                        "Update available", JOptionPane.YES_NO_OPTION, JOptionPane.INFORMATION_MESSAGE);
+                if (r != JOptionPane.YES_OPTION) return;
+                log.append("\nDownloading update " + u.version() + "…\n");
+                new Thread(() -> {
+                    try {
+                        Path exe = Updater.downloadInstaller(u.exeUrl());
+                        new ProcessBuilder(exe.toAbsolutePath().toString()).start();
+                        SwingUtilities.invokeLater(() -> System.exit(0)); // quit so the installer can replace us
+                    } catch (Exception ex) {
+                        SwingUtilities.invokeLater(() -> info("Update failed: " + ex.getMessage()));
+                    }
+                }, "update-download").start();
+            });
+        }, "update-check").start();
     }
 
     /** If RC_SHOT is set, paint the window to that PNG (works even on a locked screen). */
@@ -392,6 +610,28 @@ public final class LauncherGui {
         } catch (Exception e) { return null; }
     }
 
+    /** A rounded gradient tile with centered white letters (e.g. "CU" for custom mods). */
+    private BufferedImage makeLetterTile(String letters, int s, Color col) {
+        BufferedImage img = new BufferedImage(s, s, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g2 = img.createGraphics();
+        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        g2.setPaint(new GradientPaint(0, 0, col.brighter(), 0, s, col.darker()));
+        g2.fillRoundRect(0, 0, s, s, (int)(s*0.28), (int)(s*0.28));
+        g2.setColor(Color.WHITE);
+        int fs = (int)(s * 0.40);
+        g2.setFont(font(DISPLAY_FAMILY, Font.BOLD, fs));
+        FontMetrics fm = g2.getFontMetrics();
+        // shrink to fit if the text is too wide
+        while (fm.stringWidth(letters) > s * 0.80 && fs > 6) {
+            fs--; g2.setFont(font(DISPLAY_FAMILY, Font.BOLD, fs)); fm = g2.getFontMetrics();
+        }
+        g2.drawString(letters, (s - fm.stringWidth(letters)) / 2,
+                (s + fm.getAscent() - fm.getDescent()) / 2);
+        g2.dispose();
+        return img;
+    }
+
     /** A branded app icon: red rounded square with a white "R". */
     private BufferedImage makeAppIcon(int s) {
         BufferedImage img = new BufferedImage(s, s, BufferedImage.TYPE_INT_ARGB);
@@ -400,7 +640,7 @@ public final class LauncherGui {
         g2.setPaint(new GradientPaint(0, 0, ACCENT.brighter(), 0, s, ACCENT.darker()));
         g2.fillRoundRect(0, 0, s, s, (int)(s*0.28), (int)(s*0.28));
         g2.setColor(Color.WHITE);
-        g2.setFont(new Font(DISPLAY_FAMILY, Font.BOLD, (int)(s*0.62)));
+        g2.setFont(font(DISPLAY_FAMILY, Font.BOLD, (int)(s*0.62)));
         FontMetrics fm = g2.getFontMetrics();
         g2.drawString("R", (s - fm.stringWidth("R")) / 2, (s + fm.getAscent() - fm.getDescent()) / 2);
         g2.dispose();
@@ -422,7 +662,7 @@ public final class LauncherGui {
                 : new JLabel("<html><span style='color:#EF4444'>❖</span> Reality <b>Client</b></html>");
         logo.setIconTextGap(8);
         logo.setForeground(TEXT);
-        logo.setFont(new Font(DISPLAY_FAMILY, Font.BOLD, 16));
+        logo.setFont(font(DISPLAY_FAMILY, Font.BOLD, 16));
         logo.setAlignmentX(Component.LEFT_ALIGNMENT);
         logo.setBorder(new EmptyBorder(4, 6, 18, 0));
         side.add(logo);
@@ -431,7 +671,11 @@ public final class LauncherGui {
         side.add(Box.createVerticalStrut(4));
         side.add(navButton("Profiles", "profiles"));
         side.add(Box.createVerticalStrut(4));
-        side.add(navButton("Mods", "mods"));
+        side.add(navButton("Content", "mods"));
+        side.add(Box.createVerticalStrut(4));
+        side.add(navButton("Worlds", "worlds"));
+        side.add(Box.createVerticalStrut(4));
+        side.add(navButton("Logs", "logs"));
         side.add(Box.createVerticalStrut(4));
         side.add(navButton("Server", "server"));
         side.add(Box.createVerticalStrut(4));
@@ -451,12 +695,14 @@ public final class LauncherGui {
         chip.add(avatar, BorderLayout.WEST);
         playAccountLabel = muted("Sign in");
         chip.add(playAccountLabel, BorderLayout.CENTER);
+        JLabel caret = muted("▾");   // ▾ — hints this switches accounts
+        chip.add(caret, BorderLayout.EAST);
         chip.addMouseListener(new java.awt.event.MouseAdapter() {
             public void mouseClicked(java.awt.event.MouseEvent e) {
-                if (config.activeAcct() == null) {
+                if (config.accounts.isEmpty()) {
                     onSignIn();
                 } else {
-                    showCard("settings");
+                    showAccountMenu(chip);
                 }
             }
         });
@@ -474,10 +720,96 @@ public final class LauncherGui {
         return b;
     }
 
-    private void showCard(String card) {
+    /** A slim top bar: a Back button (history-aware) + the current page name. */
+    private JComponent buildTopBar() {
+        JPanel bar = new JPanel(new BorderLayout(10, 0));
+        bar.setBackground(BG);
+        bar.setBorder(new EmptyBorder(10, 16, 2, 16));
+
+        backButton = new JButton("Back");
+        backButton.setIcon(new GlyphIcon("back", 14));
+        backButton.setIconTextGap(8);
+        backButton.setFocusPainted(false);
+        backButton.setForeground(TEXT);
+        backButton.setBackground(SEL);
+        backButton.setBorder(new EmptyBorder(6, 14, 6, 16));
+        backButton.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        backButton.setFont(font(DISPLAY_FAMILY, Font.BOLD, 13));
+        backButton.setContentAreaFilled(true);
+        backButton.addActionListener(e -> goBack());
+        backButton.addMouseListener(new java.awt.event.MouseAdapter() {
+            public void mouseEntered(java.awt.event.MouseEvent e) { if (backButton.isEnabled()) backButton.setBackground(SELHOVER); }
+            public void mouseExited(java.awt.event.MouseEvent e)  { backButton.setBackground(SEL); }
+        });
+
+        crumbLabel = new JLabel("Play");
+        crumbLabel.setForeground(MUTED);
+        crumbLabel.setFont(font(DISPLAY_FAMILY, Font.BOLD, 13));
+
+        bar.add(backButton, BorderLayout.WEST);
+        bar.add(crumbLabel, BorderLayout.CENTER);
+        updateBackButton();
+        return bar;
+    }
+
+    private static String cardTitle(String card) {
+        switch (card) {
+            case "home":     return "Play";
+            case "profiles": return "Profiles";
+            case "mods":     return "Content";
+            case "worlds":   return "Worlds";
+            case "logs":     return "Logs";
+            case "server":   return "Host Server";
+            case "bedrock":  return "Bedrock";
+            case "settings": return "Settings";
+            default:         return card;
+        }
+    }
+
+    private void updateBackButton() {
+        if (backButton != null) {
+            boolean can = !navHistory.isEmpty();
+            backButton.setEnabled(can);
+            backButton.setForeground(can ? TEXT : new Color(0x5A5F68));
+            // when enabled it reads as a pill; when there's nowhere to go, it blends into the bar
+            backButton.setContentAreaFilled(can);
+            backButton.setBackground(can ? SEL : BG);
+            backButton.setCursor(Cursor.getPredefinedCursor(can ? Cursor.HAND_CURSOR : Cursor.DEFAULT_CURSOR));
+        }
+        if (crumbLabel != null) crumbLabel.setText(cardTitle(currentCard));
+    }
+
+    private void goBack() {
+        if (navHistory.isEmpty()) return;
+        showCard(navHistory.pop(), false);
+    }
+
+    private void showCard(String card) { showCard(card, true); }
+
+    /** Build a tab the first time it's opened (lazy construction for faster startup). */
+    private void ensureCardBuilt(String card) {
+        if (builtCards.contains(card)) return;
+        java.util.function.Supplier<JComponent> builder = cardBuilders.get(card);
+        if (builder == null) return;
+        cards.add(pad(builder.get()), card);
+        builtCards.add(card);
+    }
+
+    private void showCard(String card, boolean record) {
+        if (record && !card.equals(currentCard)) {
+            navHistory.push(currentCard);
+            if (navHistory.size() > 50) navHistory.removeLast();
+        }
+        currentCard = card;
+        ensureCardBuilt(card);
         cardLayout.show(cards, card);
         for (NavButton b : navButtons) b.setActive(b.getActionCommand().equals(card));
+        if (card.equals("profiles")) refreshProfiles();
         if (card.equals("mods")) refreshMods();
+        if (card.equals("worlds")) refreshWorlds();
+        if (card.equals("logs")) refreshLogs();
+        if (card.equals("server")) { if (serverCardLayout != null) serverCardLayout.show(serverCards, "list"); refreshServers(); }
+        updateBackButton();
     }
 
     // =============================================================== play bar
@@ -502,7 +834,7 @@ public final class LauncherGui {
         root.setOpaque(false);
 
         // ---- account hero (avatar + username + account switcher) ----
-        GradientPanel hero = new GradientPanel(new Color(0x3A1116), new Color(0x7A1A22));
+        GradientPanel hero = new GradientPanel(new Color(0x9A1F3F), new Color(0x3D1E7A));
         hero.setLayout(new BorderLayout(16, 0));
         hero.setBorder(new EmptyBorder(14, 18, 14, 18));
         hero.setPreferredSize(new Dimension(10, 134));
@@ -517,11 +849,11 @@ public final class LauncherGui {
         heroMid.setLayout(new BoxLayout(heroMid, BoxLayout.Y_AXIS));
         heroName = new JLabel("Not signed in");
         heroName.setForeground(Color.WHITE);
-        heroName.setFont(new Font(DISPLAY_FAMILY, Font.BOLD, 24));
+        heroName.setFont(font(DISPLAY_FAMILY, Font.BOLD, 24));
         heroName.setAlignmentX(Component.LEFT_ALIGNMENT);
         homeWelcome = new JLabel();     // reused for the "playing X" subline
         homeWelcome.setForeground(new Color(255, 255, 255, 210));
-        homeWelcome.setFont(new Font(UI_FAMILY, Font.PLAIN, 13));
+        homeWelcome.setFont(font(UI_FAMILY, Font.PLAIN, 13));
         homeWelcome.setAlignmentX(Component.LEFT_ALIGNMENT);
         heroAccountBox = new JComboBox<>();
         heroAccountBox.setMaximumSize(new Dimension(220, 30));
@@ -540,11 +872,17 @@ public final class LauncherGui {
         heroMid.add(homeWelcome);
         heroMid.add(Box.createVerticalStrut(8));
         heroMid.add(heroAccountBox);
+        heroMid.add(Box.createVerticalStrut(8));
+        JButton updateBtn = smallButton("Check for updates");
+        updateBtn.setAlignmentX(Component.LEFT_ALIGNMENT);
+        updateBtn.setMaximumSize(new Dimension(190, 32));
+        updateBtn.addActionListener(e -> checkForUpdate(true));
+        heroMid.add(updateBtn);
         hero.add(heroMid, BorderLayout.CENTER);
 
         JLabel heroLogo = new JLabel("REALITY");
         heroLogo.setForeground(new Color(255, 255, 255, 120));
-        heroLogo.setFont(new Font(DISPLAY_FAMILY, Font.BOLD, 20));
+        heroLogo.setFont(font(DISPLAY_FAMILY, Font.BOLD, 20));
         heroLogo.setVerticalAlignment(SwingConstants.TOP);
         hero.add(heroLogo, BorderLayout.EAST);
         root.add(hero, BorderLayout.NORTH);
@@ -553,9 +891,8 @@ public final class LauncherGui {
         JPanel center = new JPanel(new BorderLayout(0, 8));
         center.setOpaque(false);
         JLabel yourProfiles = muted("Your profiles");
-        yourProfiles.setFont(new Font(DISPLAY_FAMILY, Font.BOLD, 14));
+        yourProfiles.setFont(font(DISPLAY_FAMILY, Font.BOLD, 14));
         yourProfiles.setBorder(new EmptyBorder(4, 2, 0, 0));
-        center.add(yourProfiles, BorderLayout.NORTH);
 
         homeProfileHost = new JPanel();
         homeProfileHost.setOpaque(false);
@@ -565,7 +902,45 @@ public final class LauncherGui {
         pScroll.getViewport().setOpaque(false);
         pScroll.setBorder(null);
         pScroll.getVerticalScrollBar().setUnitIncrement(16);
-        center.add(pScroll, BorderLayout.CENTER);
+        pScroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+
+        // Bedrock editions panel (shown when the Bedrock edition is selected)
+        JPanel bedrockPanel = new JPanel();
+        bedrockPanel.setOpaque(false);
+        bedrockPanel.setLayout(new BoxLayout(bedrockPanel, BoxLayout.Y_AXIS));
+        bedrockPanel.add(bedrockRow("Bedrock — Release", Bedrock.RELEASE_FAMILY));
+        bedrockPanel.add(Box.createVerticalStrut(10));
+        bedrockPanel.add(bedrockRow("Bedrock — Preview", Bedrock.PREVIEW_FAMILY));
+        bedrockPanel.add(Box.createVerticalGlue());
+
+        // Java / Bedrock edition switch (like Dawn's content-edition toggle)
+        CardLayout editionLayout = new CardLayout();
+        JPanel editionArea = new JPanel(editionLayout);
+        editionArea.setOpaque(false);
+        editionArea.add(pScroll, "java");
+        editionArea.add(bedrockPanel, "bedrock");
+
+        JButton javaTab = smallButton("Java");
+        JButton bedrockTab = smallButton("Bedrock");
+        Runnable selJava = () -> { editionLayout.show(editionArea, "java");
+            yourProfiles.setText("Your profiles"); javaTab.setBackground(ACCENT); bedrockTab.setBackground(SEL); };
+        Runnable selBed = () -> { editionLayout.show(editionArea, "bedrock");
+            yourProfiles.setText("Bedrock editions"); bedrockTab.setBackground(ACCENT); javaTab.setBackground(SEL); };
+        javaTab.addActionListener(e -> selJava.run());
+        bedrockTab.addActionListener(e -> selBed.run());
+
+        JPanel seg = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+        seg.setOpaque(false);
+        seg.add(javaTab);
+        seg.add(bedrockTab);
+        JPanel top = new JPanel(new BorderLayout());
+        top.setOpaque(false);
+        top.add(yourProfiles, BorderLayout.WEST);
+        top.add(seg, BorderLayout.EAST);
+        center.add(top, BorderLayout.NORTH);
+        center.add(editionArea, BorderLayout.CENTER);
+        selJava.run();
+
         root.add(center, BorderLayout.CENTER);
 
         // ---- bottom: action bar + compact log ----
@@ -590,18 +965,119 @@ public final class LauncherGui {
         log.setBackground(PANEL);
         log.setForeground(TEXT);
         log.setCaretColor(TEXT);
-        log.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
+        log.setFont(font(Font.MONOSPACED, Font.PLAIN, 12));
         log.setBorder(new EmptyBorder(8, 10, 8, 10));
         log.setText("Welcome to Reality Client.\n");
-        JScrollPane logScroll = new JScrollPane(log);
-        logScroll.setBorder(BorderFactory.createTitledBorder(
-                BorderFactory.createLineBorder(LINE), "Log",
-                javax.swing.border.TitledBorder.LEFT, javax.swing.border.TitledBorder.TOP,
-                new Font(UI_FAMILY, Font.BOLD, 12), MUTED));
-        logScroll.setPreferredSize(new Dimension(10, 96));
-        south.add(logScroll, BorderLayout.CENTER);
+        // Log panel removed from Home (the Logs tab covers logs). The JTextArea stays in memory
+        // so progress messages written via log.append / redirected stdout still have a sink.
         root.add(south, BorderLayout.SOUTH);
         return root;
+    }
+
+    /** A rounded info card for the Home side column, with an accent title; add body after. */
+    private JPanel homeInfoCard(String title) {
+        JPanel card = new JPanel() {
+            @Override protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g2.setColor(PANEL);
+                g2.fillRoundRect(0, 0, getWidth(), getHeight(), 14, 14);
+                g2.dispose();
+            }
+        };
+        card.setOpaque(false);
+        card.setLayout(new BoxLayout(card, BoxLayout.Y_AXIS));
+        card.setBorder(new EmptyBorder(12, 14, 14, 14));
+        card.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JLabel t = new JLabel(title.toUpperCase());
+        t.setForeground(ACCENT);
+        t.setFont(font(DISPLAY_FAMILY, Font.BOLD, 12));
+        t.setAlignmentX(Component.LEFT_ALIGNMENT);
+        card.add(t);
+        card.add(Box.createVerticalStrut(8));
+        return card;
+    }
+
+    /** A "label: value" row for the At-a-glance card. */
+    private JComponent statLine(String k, String v) {
+        JPanel row = new JPanel(new BorderLayout());
+        row.setOpaque(false);
+        row.setAlignmentX(Component.LEFT_ALIGNMENT);
+        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 24));
+        JLabel kl = new JLabel(k);
+        kl.setForeground(MUTED);
+        kl.setFont(font(UI_FAMILY, Font.PLAIN, 12));
+        JLabel vl = new JLabel(v);
+        vl.setForeground(TEXT);
+        vl.setFont(font(UI_FAMILY, Font.BOLD, 12));
+        row.add(kl, BorderLayout.WEST);
+        row.add(vl, BorderLayout.EAST);
+        return row;
+    }
+
+    // =============================================================== Bedrock
+
+    /**
+     * One Bedrock edition row: name, installed status, Launch button. The install check
+     * shells out to PowerShell, so it runs on a background thread (never the UI thread)
+     * and updates the row when it finishes — the launcher never freezes at startup.
+     */
+    private JComponent bedrockRow(String title, String family) {
+        JPanel card = new JPanel(new BorderLayout(12, 0)) {
+            @Override protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g2.setColor(PANEL);
+                g2.fillRoundRect(0, 0, getWidth(), getHeight(), 14, 14);
+                g2.dispose();
+            }
+        };
+        card.setOpaque(false);
+        card.setBorder(new EmptyBorder(14, 16, 14, 16));
+        card.setMaximumSize(new Dimension(Integer.MAX_VALUE, 74));
+        card.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        JPanel txt = new JPanel();
+        txt.setOpaque(false);
+        txt.setLayout(new BoxLayout(txt, BoxLayout.Y_AXIS));
+        JLabel name = new JLabel(title);
+        name.setForeground(TEXT);
+        name.setFont(font(DISPLAY_FAMILY, Font.BOLD, 16));
+        name.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JLabel st = new JLabel("Checking…");
+        st.setForeground(MUTED);
+        st.setFont(font(UI_FAMILY, Font.PLAIN, 12));
+        st.setAlignmentX(Component.LEFT_ALIGNMENT);
+        txt.add(name);
+        txt.add(Box.createVerticalStrut(3));
+        txt.add(st);
+        card.add(txt, BorderLayout.CENTER);
+
+        RoundButton launch = new RoundButton("Launch", ACCENT);
+        launch.setForeground(Color.WHITE);
+        launch.setFont(font(DISPLAY_FAMILY, Font.BOLD, 14));
+        launch.setPreferredSize(new Dimension(110, 38));
+        launch.setEnabled(false);   // until the background check confirms it's installed
+        launch.addActionListener(e -> {
+            try { Bedrock.launch(family); log.append("Launching Bedrock (" + title + ")…\n"); }
+            catch (Exception ex) { info("Couldn't launch Bedrock: " + ex.getMessage()); }
+        });
+        JPanel east = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        east.setOpaque(false);
+        east.add(launch);
+        card.add(east, BorderLayout.EAST);
+
+        // detect off the UI thread, then update the row
+        new Thread(() -> {
+            boolean inst = Bedrock.isInstalled(family);
+            SwingUtilities.invokeLater(() -> {
+                st.setText(inst ? "Installed" : "Not installed");
+                st.setForeground(inst ? GREEN : MUTED);
+                launch.setEnabled(inst);
+            });
+        }, "bedrock-check").start();
+
+        return card;
     }
 
     /** Hero subline: which profile is active. */
@@ -635,20 +1111,27 @@ public final class LauncherGui {
         java.util.List<Config.Account> free = new ArrayList<>();
         for (Config.Account a : config.accounts) if (!accountsInUse.contains(a.name)) free.add(a);
         if (accountsInUse.isEmpty()) {
-            account = config.activeAcct() != null ? config.activeAcct() : free.get(0);
+            if (config.askAccountOnPlay && config.accounts.size() > 1) {
+                // Google-style chooser — pick which account to play as.
+                Config.Account chosen = pickAccount("Play \"" + p.name + "\" as…", free);
+                if (chosen == null) return;   // cancelled Play (or they went to add one)
+                account = chosen;
+                config.activeAccount = account.name;   // reflect the choice in the UI
+                config.save();
+                refreshAccount();
+            } else {
+                account = config.activeAcct() != null ? config.activeAcct() : free.get(0);
+            }
         } else {
             if (free.isEmpty()) {
                 info("All your accounts are already in-game.\nAdd another Microsoft account "
-                        + "(Settings → Accounts) to run more profiles at once.");
+                        + "(click your account, bottom-left → Add another account) to run more profiles at once.");
                 return;
             }
-            String[] names = free.stream().map(a -> a.name).toArray(String[]::new);
-            Object pick = JOptionPane.showInputDialog(frame,
-                    "Another profile is already running, so this one needs a different account.\n"
-                            + "Pick the account for \"" + p.name + "\":",
-                    "Choose a different account", JOptionPane.QUESTION_MESSAGE, null, names, names[0]);
-            if (pick == null) return;
-            account = config.findAccount(pick.toString());
+            // another profile is running → must use a different, free account
+            Config.Account chosen = pickAccount("Pick a different account for \"" + p.name + "\"", free);
+            if (chosen == null) return;
+            account = chosen;
         }
         final Config.Account acct = account;
 
@@ -665,7 +1148,12 @@ public final class LauncherGui {
             progress.setStringPainted(true);
             progress.setString(phase + "  " + done + "/" + total);
         });
-        new Thread(() -> {
+        Thread playThread = new Thread(() -> {
+            // Java for this launch: the profile's own override, else the per-version Java
+            // (Settings), else falls through to the global Settings Java / bundled JDK.
+            String jv = (p.javaPath != null && !p.javaPath.isBlank()) ? p.javaPath
+                    : config.javaByVersion.getOrDefault(p.version, "");
+            Launcher.JAVA_OVERRIDE_LOCAL.set(jv);
             try {
                 Auth.Session session;
                 try {
@@ -691,6 +1179,7 @@ public final class LauncherGui {
                 SwingUtilities.invokeLater(() -> {
                     progress.setIndeterminate(true);
                     progress.setString(fs.name + " playing " + p.name);
+                    if (config.minimizeOnPlay && frame != null) frame.setState(Frame.ICONIFIED);
                 });
                 long startedAt = System.currentTimeMillis();
                 Launcher.launch(v, p.version, fs.name, gameDir, p.ramMb, fabric, fs, p.name); // blocks until it closes
@@ -702,10 +1191,13 @@ public final class LauncherGui {
                 accountsInUse.remove(acct.name);
                 profilesRunning.remove(p.name);
                 launchingCount--;
+                launchThreads.remove(p.name);
                 Launcher.progressListener = null;
                 SwingUtilities.invokeLater(() -> { refreshProfiles(); updateLaunchUI(); });
             }
-        }, "play-" + p.name).start();
+        }, "play-" + p.name);
+        launchThreads.put(p.name, playThread);
+        playThread.start();
     }
 
     private void updateLaunchUI() {
@@ -721,7 +1213,9 @@ public final class LauncherGui {
     }
 
     private void stopProfile(Config.Profile p) {
-        Launcher.stop(p.name);   // the launch thread's finally cleans up + refreshes
+        Thread t = launchThreads.get(p.name);
+        if (t != null) t.interrupt();   // cancel a launch still signing in / downloading
+        Launcher.stop(p.name);          // kill the game if it already started
     }
 
     /** After a game closes, if it wrote a fresh crash report, show it. */
@@ -748,7 +1242,7 @@ public final class LauncherGui {
     private void showCrash(Path file, String content) {
         JTextArea ta = new JTextArea(content);
         ta.setEditable(false);
-        ta.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
+        ta.setFont(font(Font.MONOSPACED, Font.PLAIN, 12));
         ta.setCaretPosition(0);
         JScrollPane sp = new JScrollPane(ta);
         sp.setPreferredSize(new Dimension(660, 440));
@@ -759,6 +1253,115 @@ public final class LauncherGui {
     }
 
     // ------------------------------------------------- Microsoft sign-in
+
+    /** Sidebar chip: open the Google-style account chooser to switch/add accounts. */
+    private void showAccountMenu(Component anchor) {
+        Config.Account chosen = pickAccount("Choose an account", config.accounts);
+        if (chosen != null) {
+            config.activeAccount = chosen.name;
+            config.save();
+            refreshAccount();
+        }
+    }
+
+    /**
+     * A Google-style account chooser: a list of your accounts (click one to pick it)
+     * plus "Add another account". Modal; returns the chosen account, or null if the
+     * dialog was cancelled or "add" was picked (in which case the sign-in flow starts).
+     */
+    private Config.Account pickAccount(String title, java.util.List<Config.Account> options) {
+        pickResult = null;
+        pickAddRequested = false;
+
+        JDialog d = new JDialog(frame, title, true);
+        JPanel root = new JPanel(new BorderLayout(0, 12));
+        root.setBackground(BG);
+        root.setBorder(new EmptyBorder(20, 20, 18, 20));
+        d.setContentPane(root);
+
+        JLabel h = new JLabel(title);
+        h.setForeground(TEXT);
+        h.setFont(font(DISPLAY_FAMILY, Font.BOLD, 19));
+        JLabel sub = muted("Pick which Microsoft account to use");
+        JPanel head = new JPanel();
+        head.setOpaque(false);
+        head.setLayout(new BoxLayout(head, BoxLayout.Y_AXIS));
+        h.setAlignmentX(Component.LEFT_ALIGNMENT);
+        sub.setAlignmentX(Component.LEFT_ALIGNMENT);
+        head.add(h); head.add(Box.createVerticalStrut(2)); head.add(sub);
+        root.add(head, BorderLayout.NORTH);
+
+        JPanel list = new JPanel();
+        list.setOpaque(false);
+        list.setLayout(new BoxLayout(list, BoxLayout.Y_AXIS));
+        Config.Account active = config.activeAcct();
+        for (Config.Account a : options) {
+            boolean cur = active != null && a.name.equals(active.name);
+            list.add(accountRow(a.name, cur ? "In use" : "Microsoft account", cur,
+                    () -> { pickResult = a; d.dispose(); }));
+            list.add(Box.createVerticalStrut(6));
+        }
+        list.add(accountRow("Add another account", "Sign in with a new Microsoft account", false,
+                () -> { pickAddRequested = true; d.dispose(); }));
+
+        JScrollPane sc = new JScrollPane(list);
+        sc.setBorder(null);
+        sc.setOpaque(false);
+        sc.getViewport().setOpaque(false);
+        sc.getVerticalScrollBar().setUnitIncrement(16);
+        root.add(sc, BorderLayout.CENTER);
+
+        int rows = options.size() + 1;
+        d.setSize(380, Math.min(540, 120 + rows * 62));
+        d.setLocationRelativeTo(frame);
+        d.setVisible(true);   // blocks until a row is clicked or the dialog is closed
+
+        if (pickAddRequested) { onSignIn(); return null; }
+        return pickResult;
+    }
+
+    /** One clickable row in the account chooser: avatar tile + name + subline. */
+    private JComponent accountRow(String name, String subline, boolean active, Runnable onClick) {
+        JPanel card = new JPanel(new BorderLayout(12, 0));
+        card.setBackground(active ? SEL : PANEL);
+        card.setBorder(new EmptyBorder(10, 12, 10, 12));
+        card.setMaximumSize(new Dimension(Integer.MAX_VALUE, 58));
+        card.setAlignmentX(Component.LEFT_ALIGNMENT);
+        card.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+
+        boolean isAdd = subline != null && subline.startsWith("Sign in");
+        String initial = name.isBlank() ? "?" : name.substring(0, 1).toUpperCase();
+        JLabel tile = new JLabel(new ImageIcon(makeLetterTile(isAdd ? "+" : initial, 36,
+                isAdd ? new Color(0x3A3F4A) : ACCENT)));
+        tile.setPreferredSize(new Dimension(40, 40));
+        card.add(tile, BorderLayout.WEST);
+
+        JPanel txt = new JPanel();
+        txt.setOpaque(false);
+        txt.setLayout(new BoxLayout(txt, BoxLayout.Y_AXIS));
+        JLabel nm = new JLabel(name);
+        nm.setForeground(TEXT);
+        nm.setFont(font(DISPLAY_FAMILY, Font.BOLD, 15));
+        nm.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JLabel sb = muted(subline);
+        sb.setFont(font(UI_FAMILY, Font.PLAIN, 12));
+        sb.setAlignmentX(Component.LEFT_ALIGNMENT);
+        txt.add(nm); txt.add(Box.createVerticalStrut(2)); txt.add(sb);
+        card.add(txt, BorderLayout.CENTER);
+
+        card.addMouseListener(new java.awt.event.MouseAdapter() {
+            public void mouseClicked(java.awt.event.MouseEvent e) { onClick.run(); }
+            public void mouseEntered(java.awt.event.MouseEvent e) { card.setBackground(SELHOVER); }
+            public void mouseExited(java.awt.event.MouseEvent e) { card.setBackground(active ? SEL : PANEL); }
+        });
+
+        JPanel wrap = new JPanel(new BorderLayout());
+        wrap.setOpaque(false);
+        wrap.add(card, BorderLayout.CENTER);
+        wrap.setMaximumSize(new Dimension(Integer.MAX_VALUE, 64));
+        wrap.setAlignmentX(Component.LEFT_ALIGNMENT);
+        return wrap;
+    }
 
     private void refreshAccount() {
         Config.Account a = config.activeAcct();
@@ -804,7 +1407,7 @@ public final class LauncherGui {
         g2.setPaint(new GradientPaint(0, 0, ACCENT.brighter(), 0, size, ACCENT.darker()));
         g2.fillRoundRect(0, 0, size, size, 16, 16);
         g2.setColor(Color.WHITE);
-        g2.setFont(new Font(DISPLAY_FAMILY, Font.BOLD, (int) (size * 0.5)));
+        g2.setFont(font(DISPLAY_FAMILY, Font.BOLD, (int) (size * 0.5)));
         FontMetrics fm = g2.getFontMetrics();
         g2.drawString(ini, (size - fm.stringWidth(ini)) / 2, (size + fm.getAscent() - fm.getDescent()) / 2);
         g2.dispose();
@@ -830,12 +1433,22 @@ public final class LauncherGui {
         if (signInOutButton != null) signInOutButton.setEnabled(false);
         new Thread(() -> {
             try {
-                Auth.DeviceCode dc = Auth.startDeviceCode(cid);
-                SwingUtilities.invokeLater(() -> showCodeDialog(dc));
-                Auth.Session s = Auth.pollForToken(cid, dc, m -> System.out.println("  " + m));
-                config.putAccount(new Config.Account(s.name, s.uuid, s.refreshToken));
+                Auth.Session s;
+                try {
+                    // Browser account picker (prompt=select_account) — lets you choose/add ANY
+                    // Microsoft account each time, so multiple accounts work. This is the default.
+                    s = Auth.signInInteractive(cid, m -> System.out.println("  " + m));
+                } catch (Exception interactiveFailed) {
+                    // Fall back to device-code only if the browser/loopback couldn't be used.
+                    System.out.println("  (browser sign-in unavailable, using device code: " + interactiveFailed.getMessage() + ")");
+                    Auth.DeviceCode dc = Auth.startDeviceCode(cid);
+                    SwingUtilities.invokeLater(() -> showCodeDialog(dc));
+                    s = Auth.pollForToken(cid, dc, m -> System.out.println("  " + m));
+                }
+                final Auth.Session signedIn = s;
+                config.putAccount(new Config.Account(signedIn.name, signedIn.uuid, signedIn.refreshToken));
                 config.save();
-                SwingUtilities.invokeLater(() -> { closeCodeDialog(); refreshAccount(); info("Signed in as " + s.name + "!"); });
+                SwingUtilities.invokeLater(() -> { closeCodeDialog(); refreshAccount(); info("Signed in as " + signedIn.name + "!"); });
             } catch (Exception ex) {
                 SwingUtilities.invokeLater(() -> { closeCodeDialog(); info("Sign-in failed: " + ex.getMessage()); });
             } finally {
@@ -856,9 +1469,14 @@ public final class LauncherGui {
                 + "</b><br>&nbsp;&nbsp;&nbsp;(if not, click \"Open page\")<br><br>2. Enter this code:</html>");
         l1.setForeground(TEXT); l1.setAlignmentX(Component.LEFT_ALIGNMENT);
 
+        JLabel l3 = new JLabel("<html>3. <b>Pick which email to use:</b> if the page jumps straight into the<br>"
+                + "&nbsp;&nbsp;&nbsp;wrong account, click <b>\"Use another account\"</b> (or \"Sign in with a<br>"
+                + "&nbsp;&nbsp;&nbsp;different account\") and choose the email you want.</html>");
+        l3.setForeground(TEXT); l3.setAlignmentX(Component.LEFT_ALIGNMENT);
+
         JTextField code = new JTextField(dc.userCode);
         code.setEditable(false);
-        code.setFont(new Font(Font.MONOSPACED, Font.BOLD, 24));
+        code.setFont(font(Font.MONOSPACED, Font.BOLD, 24));
         code.setMaximumSize(new Dimension(240, 44));
         code.setAlignmentX(Component.LEFT_ALIGNMENT);
 
@@ -873,11 +1491,17 @@ public final class LauncherGui {
         });
         btns.add(copy); btns.add(open);
 
+        JLabel tip = muted("<html>Tip: already signed into Microsoft in your browser? Open the page in a<br>"
+                + "private / incognito window to pick the email freely.</html>");
+        tip.setAlignmentX(Component.LEFT_ALIGNMENT);
+
         JLabel status = muted("Waiting for you to finish in the browser…");
         status.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         p.add(l1); p.add(Box.createVerticalStrut(10)); p.add(code);
         p.add(Box.createVerticalStrut(10)); p.add(btns);
+        p.add(Box.createVerticalStrut(14)); p.add(l3);
+        p.add(Box.createVerticalStrut(10)); p.add(tip);
         p.add(Box.createVerticalStrut(12)); p.add(status);
 
         codeDialog.setContentPane(p);
@@ -991,6 +1615,20 @@ public final class LauncherGui {
         } catch (Exception ignored) { }
     }
 
+    /** Loads (and caches) a profile's custom banner image, or null if none / unreadable.
+     *  Misses are remembered too, so a broken path isn't re-read from disk every repaint. */
+    private java.awt.image.BufferedImage bannerFor(String path) {
+        if (path == null || path.isBlank() || bannerMisses.contains(path)) return null;
+        java.awt.image.BufferedImage img = bannerCache.get(path);
+        if (img != null) return img;
+        try {
+            File f = new File(path);
+            img = f.exists() ? javax.imageio.ImageIO.read(f) : null;
+        } catch (Exception e) { img = null; }
+        if (img != null) bannerCache.put(path, img); else bannerMisses.add(path);
+        return img;
+    }
+
     /** A Dawn-style profile row: tile, name, "Fabric 26.3 · 4 GB", Launch/Stop + gear; green glow when running. */
     private JComponent profileCard(Config.Profile p, int index, boolean onHome) {
         boolean active = p.name.equals(config.selectedProfile);
@@ -1004,9 +1642,23 @@ public final class LauncherGui {
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
                 g2.setColor(sel ? SEL : (hov[0] ? SELHOVER : PANEL));
                 g2.fillRoundRect(0, 0, getWidth(), getHeight(), 14, 14);
+                // custom banner image (cover-fit, clipped to the rounded card) + dark overlay for text
+                java.awt.image.BufferedImage banner = bannerFor(p.bannerPath);
+                if (banner != null) {
+                    java.awt.Shape oldClip = g2.getClip();
+                    g2.clip(new java.awt.geom.RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), 14, 14));
+                    double sc = Math.max(getWidth() / (double) banner.getWidth(),
+                            getHeight() / (double) banner.getHeight());
+                    int bw = (int) (banner.getWidth() * sc), bh = (int) (banner.getHeight() * sc);
+                    g2.drawImage(banner, (getWidth() - bw) / 2, (getHeight() - bh) / 2, bw, bh, null);
+                    g2.setPaint(new GradientPaint(0, 0, new Color(0, 0, 0, 205),
+                            getWidth(), 0, new Color(0, 0, 0, 90)));
+                    g2.fillRect(0, 0, getWidth(), getHeight());
+                    g2.setClip(oldClip);
+                }
                 if (running) {                     // green glow like Dawn
                     g2.setStroke(new BasicStroke(2f));
-                    g2.setColor(new Color(0x4CAF50));
+                    g2.setColor(GREEN);
                     g2.drawRoundRect(1, 1, getWidth() - 3, getHeight() - 3, 14, 14);
                 } else if (active) {
                     g2.setColor(ACCENT);
@@ -1050,7 +1702,7 @@ public final class LauncherGui {
         txt.setLayout(new BoxLayout(txt, BoxLayout.Y_AXIS));
         JLabel name = new JLabel(p.name);
         name.setForeground(TEXT);
-        name.setFont(new Font(DISPLAY_FAMILY, Font.BOLD, 17));
+        name.setFont(font(DISPLAY_FAMILY, Font.BOLD, 17));
         name.setAlignmentX(Component.LEFT_ALIGNMENT);
         String loaderWord = "fabric".equalsIgnoreCase(p.loader) ? "Fabric" : "Vanilla";
         JLabel meta = new JLabel("<html><font color='#EF4444'>" + loaderWord + "</font> "
@@ -1067,16 +1719,16 @@ public final class LauncherGui {
         JPanel east = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         east.setOpaque(false);
         if (running) {
-            RoundButton stop = new RoundButton("Stop", new Color(0xC0392B));
+            RoundButton stop = new RoundButton("Stop", STOP_RED);
             stop.setForeground(Color.WHITE);
-            stop.setFont(new Font(DISPLAY_FAMILY, Font.BOLD, 14));
+            stop.setFont(font(DISPLAY_FAMILY, Font.BOLD, 14));
             stop.setPreferredSize(new Dimension(90, 38));
             stop.addActionListener(e -> stopProfile(p));
             east.add(stop);
         } else {
             RoundButton play = new RoundButton("Launch", ACCENT);
             play.setForeground(Color.WHITE);
-            play.setFont(new Font(DISPLAY_FAMILY, Font.BOLD, 14));
+            play.setFont(font(DISPLAY_FAMILY, Font.BOLD, 14));
             play.setPreferredSize(new Dimension(100, 38));
             play.addActionListener(e -> playProfile(p));
             east.add(play);
@@ -1094,17 +1746,111 @@ public final class LauncherGui {
             public void mouseEntered(java.awt.event.MouseEvent e) { hov[0] = true; cardP.repaint(); }
             public void mouseExited(java.awt.event.MouseEvent e) { hov[0] = false; cardP.repaint(); }
             public void mouseClicked(java.awt.event.MouseEvent e) {
+                // Single click opens/activates (more responsive — no double-click needed).
                 selProfile = index;
-                if (e.getClickCount() == 2) {
-                    setActiveProfile(index);
-                    if (!onHome) showCard("mods");
-                } else refreshProfiles();
+                setActiveProfile(index);
+                if (!onHome) showCard("mods");
+                else refreshProfiles();
             }
         });
         return cardP;
     }
 
     private static final Path REALITY_CONTENT = Path.of("reality-content");
+
+    /**
+     * The built-in "Reality Mods" — Gavin's own client mods bundled with the client,
+     * keyed by fabric mod id → display name. Jars live in reality-content/mods/reality/
+     * and are auto-installed into every provisioned profile. (Loaf/Catt deliberately
+     * excluded — not shipped as built-ins.)
+     */
+    private static final java.util.Map<String, String> REALITY_MODS = new java.util.LinkedHashMap<>() {{
+        put("realitycore", "Reality Core (in-game menu — Right Shift)");
+        put("coordsonly",  "Coords Only");
+        put("pvpmod",      "PvP HUD (armor, durability + potions)");
+        put("clearvision", "Clear Vision");
+        put("multibind",   "MultiBind");
+        put("realitytag",  "Reality Tag");
+        put("stackdrop",   "Custom Stack Drop Key");
+        put("kits",        "Kits (/kit commands — singleplayer & servers)");
+    }};
+    private static final Path REALITY_MODS_DIR = REALITY_CONTENT.resolve("mods").resolve("reality");
+
+    /** Copy every bundled Reality Mod jar into a profile's mods folder (skips ones already present by id). */
+    private int installRealityMods(Path modsDir) {
+        int n = 0;
+        if (!Files.isDirectory(REALITY_MODS_DIR)) return 0;
+        try {
+            Files.createDirectories(modsDir);
+            // ids already installed (enabled or disabled) so we don't double-add
+            java.util.Set<String> present = new java.util.HashSet<>();
+            try (Stream<Path> s = Files.list(modsDir)) {
+                s.filter(Files::isRegularFile).forEach(f -> {
+                    String id = Mods.modId(f);
+                    if (!id.isBlank()) present.add(id);
+                });
+            } catch (Exception ignored) { }
+            try (Stream<Path> s = Files.list(REALITY_MODS_DIR)) {
+                for (Path jar : (Iterable<Path>) s.filter(f -> f.getFileName().toString().endsWith(".jar"))::iterator) {
+                    String id = Mods.modId(jar);
+                    if (!id.isBlank() && present.contains(id)) continue;   // already there
+                    Files.copy(jar, modsDir.resolve(jar.getFileName().toString()), StandardCopyOption.REPLACE_EXISTING);
+                    System.out.println("  + Reality Mod: " + jar.getFileName());
+                    n++;
+                }
+            }
+        } catch (Exception ex) {
+            System.out.println("  (couldn't add Reality Mods: " + ex.getMessage() + ")");
+        }
+        return n;
+    }
+
+    private static boolean isRealityMod(String id) {
+        return id != null && REALITY_MODS.containsKey(id.toLowerCase());
+    }
+
+    /** Install the built-in Reality Mods into the active profile (Content tab button). */
+    private void addRealityModsToCurrent() {
+        Config.Profile p = config.selected();
+        if (!"fabric".equalsIgnoreCase(p.loader)) {
+            info("Reality Mods need a Fabric profile — switch " + p.name + "'s loader to Fabric first.");
+            return;
+        }
+        Path modsDir = modsDir();
+        new Thread(() -> {
+            int n = installRealityMods(modsDir);
+            try { Mods.ensureDependencies(modsDir, p.version); } catch (Exception ignored) { }
+            SwingUtilities.invokeLater(() -> {
+                refreshMods();
+                info(n == 0 ? "Reality Mods are already installed in " + p.name + "."
+                            : "Added " + n + " Reality Mod" + (n == 1 ? "" : "s") + " to " + p.name + ".");
+            });
+        }, "reality-mods").start();
+    }
+
+    /** One-click: add the performance mods (Sodium, Lithium, …) to the active profile. */
+    private void optimizeCurrentProfile() {
+        Config.Profile p = config.selected();
+        if (!"fabric".equalsIgnoreCase(p.loader)) {
+            info("Performance mods need a Fabric profile — switch " + p.name + "'s loader to Fabric first.");
+            return;
+        }
+        Path modsDir = modsDir();
+        log.append("\n== Optimizing " + p.name + " (adding performance mods) ==\n");
+        new Thread(() -> {
+            int n;
+            try { n = Mods.installOptimizationPack(modsDir, p.version); }
+            catch (Exception ex) { n = -1; System.out.println("  !! " + ex.getMessage()); }
+            final int added = n;
+            SwingUtilities.invokeLater(() -> {
+                refreshMods();
+                if (added < 0) info("Couldn't add performance mods — check your connection and try again.");
+                else info(added == 0 ? p.name + " already has the performance mods."
+                        : "Added " + added + " performance mod" + (added == 1 ? "" : "s") + " to " + p.name
+                          + " (Sodium, Lithium, etc.) — should be a solid FPS boost.");
+            });
+        }, "optimize-profile").start();
+    }
 
     /** Step-by-step New Profile wizard (asks a series of questions). */
     private void newProfileWizard() {
@@ -1144,9 +1890,9 @@ public final class LauncherGui {
         // 4) version + RAM
         JComboBox<String> versionBox = new JComboBox<>();
         versionBox.setEditable(true);
-        for (String v : versionChoices()) versionBox.addItem(v);
-        versionBox.setSelectedItem(versionDefault());
-        JSlider ram = new JSlider(1, 16, 4);
+        String verDefault = fillVersionBox(versionBox);
+        versionBox.setSelectedItem(onlineCache.isEmpty() ? "26.2" : verDefault);
+        JSlider ram = new JSlider(1, 16, Math.max(1, config.defaultRamMb / 1024));
         ram.setMajorTickSpacing(1); ram.setPaintTicks(true); ram.setSnapToTicks(true);
         JLabel ramLabel = new JLabel(ram.getValue() + " GB");
         ram.addChangeListener(e -> ramLabel.setText(ram.getValue() + " GB"));
@@ -1161,6 +1907,7 @@ public final class LauncherGui {
         if (JOptionPane.showConfirmDialog(frame, vform, "New Profile — Version",
                 JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) return;
         String version = String.valueOf(versionBox.getSelectedItem()).trim();
+        if (version.startsWith(VER_HDR)) { info("Please pick a Minecraft version."); return; }
         int ramMb = ram.getValue() * 1024;
 
         // 5) optimized vs normal (modded only)
@@ -1195,7 +1942,8 @@ public final class LauncherGui {
         boolean doOrbital = wantFun && orbital.isSelected();
         boolean doBoss = wantFun && boss.isSelected();
         boolean doTexture = wantFun && texture.isSelected();
-        if (optimized || doOrbital || doBoss || doTexture) {
+        // Always provision Fabric profiles so the built-in Reality Mods get installed.
+        if ("fabric".equalsIgnoreCase(loader) || optimized || doOrbital || doBoss || doTexture) {
             showCard("mods");
             provisionProfile(prof, optimized, doOrbital, doBoss, doTexture);
         }
@@ -1216,6 +1964,13 @@ public final class LauncherGui {
                     catch (Exception ex) { System.out.println("  (skipped " + slug + ": " + ex.getMessage() + ")"); }
                 }
             }
+            // Every Fabric profile ships with the built-in Reality Mods.
+            if ("fabric".equalsIgnoreCase(p.loader)) {
+                System.out.println("== Adding Reality Mods ==");
+                int n = installRealityMods(modsDir);
+                if (n == 0) System.out.println("  (Reality Mods already present)");
+            }
+
             if (orbital) copyContent(REALITY_CONTENT.resolve("mods"), "orbit", p.version, modsDir, "Orbital mod");
             if (boss)    copyContent(REALITY_CONTENT.resolve("mods"), "boss", p.version, modsDir, "Boss mod");
             if (texture) copyContent(REALITY_CONTENT.resolve("resourcepacks"), "", p.version, rpDir, "Reality texture pack");
@@ -1257,13 +2012,13 @@ public final class LauncherGui {
         JTextField nameField = new JTextField(isNew ? "" : existing.name, 16);
         JComboBox<String> versionBox = new JComboBox<>();
         versionBox.setEditable(true);
-        for (String v : versionChoices()) versionBox.addItem(v);
-        versionBox.setSelectedItem(isNew ? (onlineCache.isEmpty() ? "26.2" : versionDefault()) : existing.version);
+        String verDef = fillVersionBox(versionBox);
+        versionBox.setSelectedItem(isNew ? (onlineCache.isEmpty() ? "26.2" : verDef) : existing.version);
 
         JComboBox<String> loaderBox = new JComboBox<>(new String[]{"vanilla", "fabric"});
         loaderBox.setSelectedItem(isNew ? "vanilla" : existing.loader);
 
-        JSlider ram = new JSlider(1, 16, isNew ? 4 : Math.max(1, existing.ramMb / 1024));
+        JSlider ram = new JSlider(1, 16, isNew ? Math.max(1, config.defaultRamMb / 1024) : Math.max(1, existing.ramMb / 1024));
         ram.setMajorTickSpacing(1);
         ram.setPaintTicks(true);
         ram.setSnapToTicks(true);
@@ -1283,6 +2038,40 @@ public final class LauncherGui {
         ramRow.add(ramLabel, BorderLayout.EAST);
         form.add(ramRow);
 
+        // Per-version Java override (old MC versions need older Java; blank = bundled/default)
+        form.add(new JLabel("Java for this version (blank = default; set for old versions)"));
+        JTextField javaField = new JTextField(isNew || existing.javaPath == null ? "" : existing.javaPath, 16);
+        JPanel javaRow = new JPanel(new BorderLayout(8, 0));
+        javaRow.add(javaField, BorderLayout.CENTER);
+        JButton javaBrowse = smallButton("Browse");
+        javaBrowse.addActionListener(ev -> {
+            JFileChooser fc = new JFileChooser();
+            fc.setFileSelectionMode(JFileChooser.FILES_AND_DIRECTORIES);
+            fc.setDialogTitle("Pick java.exe or a JDK/JRE folder");
+            if (fc.showOpenDialog(frame) == JFileChooser.APPROVE_OPTION) {
+                javaField.setText(fc.getSelectedFile().getAbsolutePath());
+            }
+        });
+        javaRow.add(javaBrowse, BorderLayout.EAST);
+        form.add(javaRow);
+
+        // Custom banner image for the profile card
+        form.add(new JLabel("Banner image (optional — shown on the profile card)"));
+        JTextField bannerField = new JTextField(isNew || existing.bannerPath == null ? "" : existing.bannerPath, 16);
+        JPanel bannerRow = new JPanel(new BorderLayout(8, 0));
+        bannerRow.add(bannerField, BorderLayout.CENTER);
+        JButton bannerBrowse = smallButton("Browse");
+        bannerBrowse.addActionListener(ev -> {
+            JFileChooser fc = new JFileChooser();
+            fc.setDialogTitle("Pick a banner image (PNG / JPG)");
+            fc.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter("Images", "png", "jpg", "jpeg", "gif", "bmp"));
+            if (fc.showOpenDialog(frame) == JFileChooser.APPROVE_OPTION) {
+                bannerField.setText(fc.getSelectedFile().getAbsolutePath());
+            }
+        });
+        bannerRow.add(bannerBrowse, BorderLayout.EAST);
+        form.add(bannerRow);
+
         int res = JOptionPane.showConfirmDialog(frame, form,
                 isNew ? "New profile" : "Edit profile", JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
         if (res != JOptionPane.OK_OPTION) return false;
@@ -1295,11 +2084,17 @@ public final class LauncherGui {
         }
 
         String version = String.valueOf(versionBox.getSelectedItem()).trim();
+        if (version.startsWith(VER_HDR)) { info("Please pick a Minecraft version."); return false; }
         String loader = String.valueOf(loaderBox.getSelectedItem());
         int ramMb = ram.getValue() * 1024;
 
+        String javaPath = javaField.getText().trim();
+        String bannerPath = bannerField.getText().trim();
+        bannerCache.remove(bannerPath); bannerMisses.remove(bannerPath);   // force a fresh load if the image changed
         if (isNew) {
             Config.Profile p = new Config.Profile(name, version, loader, ramMb);
+            p.javaPath = javaPath;
+            p.bannerPath = bannerPath;
             config.profiles.add(p);
             config.selectedProfile = name;
         } else {
@@ -1307,6 +2102,8 @@ public final class LauncherGui {
             existing.version = version;
             existing.loader = loader;
             existing.ramMb = ramMb;
+            existing.javaPath = javaPath;
+            existing.bannerPath = bannerPath;
             if (existing.gameDir == null || existing.gameDir.isBlank()) existing.gameDir = "profiles/" + name;
         }
         config.save();
@@ -1315,58 +2112,91 @@ public final class LauncherGui {
 
     // =============================================================== MODS tab
 
+    /**
+     * The Dawn-style content manager: mods, resource packs and shaders for the active
+     * profile in one tabbed table (All / Mods / Resource Packs / Shaders / Disabled),
+     * each row with a type badge, source, version, update / gear / toggle / remove.
+     */
     private JComponent buildModsTab() {
         JPanel root = new JPanel(new BorderLayout(10, 10));
         root.setOpaque(false);
-        modsHeading = heading("Mods", "Jars in the active profile's mods folder.");
+        contentHeading = heading("Content", "Mods, resource packs and shaders for this profile.");
 
-        // toolbar: search + Modrinth browser + optimization pack
-        JPanel toolbar = new JPanel(new BorderLayout(10, 0));
-        toolbar.setOpaque(false);
-        toolbar.setBorder(new EmptyBorder(10, 0, 4, 0));
-        modSearchField = new JTextField();
-        modSearchField.putClientProperty("JTextField.placeholderText", "Search your mods…");
-        modSearchField.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
-            public void insertUpdate(javax.swing.event.DocumentEvent e) { modFilter = modSearchField.getText(); refreshMods(); }
-            public void removeUpdate(javax.swing.event.DocumentEvent e) { modFilter = modSearchField.getText(); refreshMods(); }
+        // --- row 1: profile picker (left) + search (right) ---
+        JPanel row1 = new JPanel(new BorderLayout(10, 0));
+        row1.setOpaque(false);
+        row1.setBorder(new EmptyBorder(10, 0, 2, 0));
+        JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        left.setOpaque(false);
+        left.add(muted("Profile"));
+        contentProfileBox = makeProfileBox(this::refreshMods);
+        left.add(contentProfileBox);
+        row1.add(left, BorderLayout.WEST);
+        contentSearch = new JTextField(16);
+        contentSearch.putClientProperty("JTextField.placeholderText", "Search…");
+        // Debounced: wait ~160ms after the last keystroke so fast typing doesn't rebuild the list each key.
+        javax.swing.Timer searchDebounce = new javax.swing.Timer(160, ev -> refreshMods());
+        searchDebounce.setRepeats(false);
+        contentSearch.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
+            private void changed() { contentFilter = contentSearch.getText(); searchDebounce.restart(); }
+            public void insertUpdate(javax.swing.event.DocumentEvent e) { changed(); }
+            public void removeUpdate(javax.swing.event.DocumentEvent e) { changed(); }
             public void changedUpdate(javax.swing.event.DocumentEvent e) { }
         });
-        toolbar.add(modSearchField, BorderLayout.CENTER);
-        JPanel tbBtns = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        tbBtns.setOpaque(false);
-        JButton addOwn = smallButton("Add own mods");
-        JButton browse = smallButton("Browse Modrinth");
-        JButton open = smallButton("Open folder");
-        addOwn.addActionListener(e -> addMod());
-        browse.addActionListener(e -> browseModrinth());
-        open.addActionListener(e -> openModsFolder());
-        tbBtns.add(addOwn); tbBtns.add(browse); tbBtns.add(open);
-        toolbar.add(tbBtns, BorderLayout.EAST);
+        JPanel searchWrap = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        searchWrap.setOpaque(false); searchWrap.add(contentSearch);
+        row1.add(searchWrap, BorderLayout.EAST);
 
-        JPanel north = new JPanel(new BorderLayout());
+        // --- row 2: action buttons (right-aligned) ---
+        JPanel row2 = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        row2.setOpaque(false);
+        JButton realityBtn = new RoundButton("+ Reality Mods", ACCENT);
+        realityBtn.setFont(font(UI_FAMILY, Font.BOLD, 13));
+        JButton updateAll = smallButton("Update All");
+        JButton add = smallButton("Add");
+        JButton browse = smallButton("Browse Modrinth");
+        JButton optimize = smallButton("Optimize");
+        optimize.setToolTipText("Add performance mods (Sodium, Lithium, FerriteCore, …) to this profile");
+        realityBtn.addActionListener(e -> addRealityModsToCurrent());
+        updateAll.addActionListener(e -> updateAllMods());
+        add.addActionListener(e -> addForCategory());
+        browse.addActionListener(e -> browseModrinth());
+        optimize.addActionListener(e -> optimizeCurrentProfile());
+        row2.add(realityBtn); row2.add(add); row2.add(browse); row2.add(optimize); row2.add(updateAll);
+
+        JPanel north = new JPanel();
         north.setOpaque(false);
-        north.add(modsHeading, BorderLayout.NORTH);
-        north.add(toolbar, BorderLayout.SOUTH);
+        north.setLayout(new BoxLayout(north, BoxLayout.Y_AXIS));
+        contentHeading.setAlignmentX(Component.LEFT_ALIGNMENT);
+        row1.setAlignmentX(Component.LEFT_ALIGNMENT);
+        row1.setMaximumSize(new Dimension(Integer.MAX_VALUE, 42));
+        row2.setAlignmentX(Component.LEFT_ALIGNMENT);
+        row2.setMaximumSize(new Dimension(Integer.MAX_VALUE, 46));
+        north.add(contentHeading);
+        north.add(row1);
+        north.add(row2);
+        north.add(Box.createVerticalStrut(6));
+        north.add(buildCatBar());
         root.add(north, BorderLayout.NORTH);
 
-        modCardHost = new JPanel();
-        modCardHost.setOpaque(false);
-        modCardHost.setLayout(new BoxLayout(modCardHost, BoxLayout.Y_AXIS));
-        JScrollPane sc = new JScrollPane(modCardHost);
+        contentListHost = new JPanel();
+        contentListHost.setOpaque(false);
+        contentListHost.setLayout(new BoxLayout(contentListHost, BoxLayout.Y_AXIS));
+        JScrollPane sc = new JScrollPane(contentListHost);
         sc.setOpaque(false);
         sc.getViewport().setOpaque(false);
         sc.setBorder(null);
         sc.getVerticalScrollBar().setUnitIncrement(16);
         root.add(sc, BorderLayout.CENTER);
 
-        // drag .jar files straight onto the list to add them
-        new DropTarget(modCardHost, new DropTargetAdapter() {
+        // drag files straight onto the list — jars→mods, zips→the active category's folder
+        new DropTarget(contentListHost, new DropTargetAdapter() {
             @Override @SuppressWarnings("unchecked")
             public void drop(DropTargetDropEvent e) {
                 try {
                     e.acceptDrop(DnDConstants.ACTION_COPY);
                     List<File> files = (List<File>) e.getTransferable().getTransferData(DataFlavor.javaFileListFlavor);
-                    copyJars(files.toArray(new File[0]));
+                    dropContent(files.toArray(new File[0]));
                 } catch (Exception ex) {
                     info("Couldn't add dropped files: " + ex.getMessage());
                 }
@@ -1374,6 +2204,35 @@ public final class LauncherGui {
         });
 
         return root;
+    }
+
+    /** The segmented category tabs (All / Mods / Resource Packs / Shaders / Disabled). */
+    private JComponent buildCatBar() {
+        JPanel bar = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        bar.setOpaque(false);
+        bar.setAlignmentX(Component.LEFT_ALIGNMENT);
+        bar.setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
+        contentCatTabs.clear();
+        for (String c : new String[]{"All", "Mods", "Resource Packs", "Shaders", "Disabled"}) {
+            JButton t = new RoundButton(c, PANEL);
+            t.setActionCommand(c);
+            t.setFont(font(DISPLAY_FAMILY, Font.BOLD, 13));
+            t.setForeground(c.equals(contentCat) ? Color.WHITE : MUTED);
+            t.addActionListener(e -> { contentCat = c; refreshMods(); });
+            contentCatTabs.add(t);
+            bar.add(t);
+        }
+        styleCatBar();
+        return bar;
+    }
+
+    private void styleCatBar() {
+        for (JButton t : contentCatTabs) {
+            boolean active = t.getActionCommand().equals(contentCat);
+            t.setForeground(active ? Color.WHITE : MUTED);
+            if (t instanceof RoundButton rb) rb.setBase(active ? ACCENT : PANEL);
+            t.repaint();
+        }
     }
 
     // ------------------------------------------------- Modrinth browser + optimization pack
@@ -1418,7 +2277,7 @@ public final class LauncherGui {
         detail.setBorder(new EmptyBorder(14, 14, 14, 14));
         JLabel dTitle = new JLabel("Select a mod");
         dTitle.setForeground(TEXT);
-        dTitle.setFont(new Font(DISPLAY_FAMILY, Font.BOLD, 20));
+        dTitle.setFont(font(DISPLAY_FAMILY, Font.BOLD, 20));
         JLabel dMeta = muted("");
         JPanel dHead = new JPanel();
         dHead.setOpaque(false);
@@ -1434,7 +2293,7 @@ public final class LauncherGui {
         dDesc.setWrapStyleWord(true);
         dDesc.setBackground(PANEL);
         dDesc.setForeground(new Color(0xC9CDD4));
-        dDesc.setFont(new Font(UI_FAMILY, Font.PLAIN, 14));
+        dDesc.setFont(font(UI_FAMILY, Font.PLAIN, 14));
         JScrollPane dScroll = new JScrollPane(dDesc);
         dScroll.setBorder(null);
         dScroll.getViewport().setBackground(PANEL);
@@ -1462,7 +2321,7 @@ public final class LauncherGui {
                     String f = Mods.installMod(r.slug, dir, p.version);
                     System.out.println("added from Modrinth: " + f);
                     Mods.ensureDependencies(dir, p.version);
-                    SwingUtilities.invokeLater(() -> { addMod.setText("Added ✓"); refreshMods(); });
+                    SwingUtilities.invokeLater(() -> { addMod.setText("Added"); refreshMods(); });
                 } catch (Exception ex) {
                     SwingUtilities.invokeLater(() -> {
                         addMod.setEnabled(true); addMod.setText("Add mod");
@@ -1533,7 +2392,7 @@ public final class LauncherGui {
         txt.setLayout(new BoxLayout(txt, BoxLayout.Y_AXIS));
         JLabel title = new JLabel(r.title);
         title.setForeground(TEXT);
-        title.setFont(new Font(DISPLAY_FAMILY, Font.BOLD, 15));
+        title.setFont(font(DISPLAY_FAMILY, Font.BOLD, 15));
         title.setAlignmentX(Component.LEFT_ALIGNMENT);
         String desc = r.description.length() > 70 ? r.description.substring(0, 70) + "…" : r.description;
         JLabel sub = muted(desc);
@@ -1560,122 +2419,332 @@ public final class LauncherGui {
         return ROOT.resolve(config.selected().gameDir).resolve("mods");
     }
 
-    private void refreshMods() {
-        if (modCardHost == null) return;
-        Config.Profile p = config.selected();
-        modsHeading.setText("<html><b style='font-size:20px'>Mods</b> &nbsp; <font color='#9AA0AA' style='font-size:13px'>"
-                + p.name + " · " + p.loader
-                + ("fabric".equalsIgnoreCase(p.loader) ? "" : " (switch loader to Fabric for mods to load)")
-                + "</font></html>");
-        modCardHost.removeAll();
-        modFiles.clear();
-
-        Path dir = modsDir();
-        List<Path> jars = new ArrayList<>();
-        String filter = modFilter == null ? "" : modFilter.trim().toLowerCase();
-        if (Files.isDirectory(dir)) {
-            try (Stream<Path> s = Files.list(dir)) {
-                s.filter(Files::isRegularFile)
-                 .filter(f -> { String n = f.getFileName().toString(); return n.endsWith(".jar") || n.endsWith(".jar.disabled"); })
-                 .filter(f -> filter.isEmpty() || Mods.displayName(f).toLowerCase().contains(filter))
-                 .sorted()
-                 .forEach(jars::add);
-            } catch (Exception ignored) { }
-        }
-        if (jars.isEmpty()) {
-            JLabel empty = muted(filter.isEmpty()
-                    ? "No mods yet — “Add jar”, drag jars here, or Browse Modrinth."
-                    : "No mods match “" + modFilter + "”.");
-            empty.setAlignmentX(Component.LEFT_ALIGNMENT);
-            empty.setBorder(new EmptyBorder(14, 4, 0, 0));
-            modCardHost.add(empty);
-        } else {
-            for (int i = 0; i < jars.size(); i++) {
-                modFiles.add(jars.get(i));
-                modCardHost.add(modCard(jars.get(i), i));
-                modCardHost.add(Box.createVerticalStrut(8));
-            }
-        }
-        if (selMod >= modFiles.size()) selMod = -1;
-        modCardHost.revalidate();
-        modCardHost.repaint();
+    // ---- content model (one mod / resource pack / shader) ----
+    private enum Kind { MOD, RESOURCEPACK, SHADER }
+    private static final class CItem {
+        Path file; Kind kind; boolean enabled;
+        String id = "", name = "", author = "", version = "", source = "";
+        BufferedImage icon;
     }
 
-    /** A visual mod card: puzzle tile, name+version, enabled/disabled state. */
-    private JComponent modCard(Path jar, int index) {
-        boolean disabled = jar.getFileName().toString().endsWith(".disabled");
-        boolean sel = index == selMod;
-        final boolean[] hov = {false};
-
-        JPanel cardP = new JPanel(new BorderLayout(14, 0)) {
-            @Override protected void paintComponent(Graphics g) {
-                Graphics2D g2 = (Graphics2D) g.create();
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g2.setColor(sel ? SEL : (hov[0] ? SELHOVER : PANEL));
-                g2.fillRoundRect(0, 0, getWidth(), getHeight(), 14, 14);
-                if (sel) { g2.setStroke(new BasicStroke(1.5f)); g2.setColor(ACCENT);
-                    g2.drawRoundRect(1, 1, getWidth() - 3, getHeight() - 3, 14, 14); }
-                g2.dispose();
-            }
+    private static String kindLabel(Kind k) {
+        return switch (k) { case MOD -> "Mod"; case RESOURCEPACK -> "Resource Pack"; case SHADER -> "Shader"; };
+    }
+    private static Color kindColor(Kind k) {
+        return switch (k) {
+            case MOD -> new Color(0x2E7D46);
+            case RESOURCEPACK -> new Color(0x4A54C7);
+            case SHADER -> new Color(0xB9771E);
         };
-        cardP.setOpaque(false);
-        cardP.setBorder(new EmptyBorder(10, 14, 10, 14));
-        cardP.setMaximumSize(new Dimension(Integer.MAX_VALUE, 64));
-        cardP.setAlignmentX(Component.LEFT_ALIGNMENT);
-        cardP.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+    }
+    private String kindFolder(Kind k) {
+        return switch (k) { case MOD -> "mods"; case RESOURCEPACK -> "resourcepacks"; case SHADER -> "shaderpacks"; };
+    }
 
-        // the mod's own icon (from its jar), falling back to the generic glyph
-        BufferedImage modImg = Mods.iconImage(jar);
-        JLabel tile = modImg != null
-                ? new JLabel(new ImageIcon(modImg.getScaledInstance(36, 36, Image.SCALE_SMOOTH)))
-                : new JLabel(new GlyphIcon("mods", 22));
-        tile.setForeground(disabled ? MUTED : ACCENT);
-        tile.setBorder(new EmptyBorder(0, 2, 0, 2));
+    /** Scan the active profile's mods/resourcepacks/shaderpacks folders into one list. */
+    private List<CItem> scanContent() {
+        List<CItem> out = new ArrayList<>();
+        scanInto(out, gameDir().resolve("mods"), Kind.MOD);
+        scanInto(out, gameDir().resolve("resourcepacks"), Kind.RESOURCEPACK);
+        scanInto(out, gameDir().resolve("shaderpacks"), Kind.SHADER);
+        out.sort((a, b) -> a.name.compareToIgnoreCase(b.name));
+        return out;
+    }
+
+    private void scanInto(List<CItem> out, Path dir, Kind kind) {
+        if (!Files.isDirectory(dir)) return;
+        try (Stream<Path> s = Files.list(dir)) {
+            s.filter(x -> !x.getFileName().toString().startsWith(".")).forEach(x -> {
+                String n = x.getFileName().toString();
+                boolean disabled = n.endsWith(".disabled");
+                if (kind == Kind.MOD) {
+                    if (!(n.endsWith(".jar") || n.endsWith(".jar.disabled"))) return;
+                } else {
+                    boolean ok = n.endsWith(".zip") || n.endsWith(".zip.disabled") || Files.isDirectory(x);
+                    if (!ok) return;
+                }
+                CItem it = new CItem();
+                it.file = x; it.kind = kind; it.enabled = !disabled;
+                if (kind == Kind.MOD) {
+                    it.id = Mods.modId(x);
+                    it.name = Mods.modName(x);
+                    it.author = Mods.modAuthor(x);
+                    it.version = Mods.modVersion(x);
+                    it.source = isRealityMod(it.id) ? "Reality Client" : Mods.modSource(x);
+                    it.icon = Mods.iconImage(x);
+                } else {
+                    it.name = n.replace(".disabled", "").replaceAll("\\.zip$", "");
+                    it.source = Files.isDirectory(x) ? "Folder" : "Local";
+                }
+                out.add(it);
+            });
+        } catch (Exception ignored) { }
+    }
+
+    private void refreshMods() {
+        if (contentListHost == null) return;
+        Config.Profile p = config.selected();
+        if (contentProfileBox != null) fillProfileBox(contentProfileBox);
+        styleCatBar();
+        boolean fabric = "fabric".equalsIgnoreCase(p.loader);
+        contentHeading.setText("<html><b style='font-size:20px'>Content</b> &nbsp; "
+                + "<font color='#9AA0AA' style='font-size:13px'>" + p.name + " · " + p.loader
+                + (fabric ? "" : " (switch loader to Fabric for mods to load)") + "</font></html>");
+        contentListHost.removeAll();
+
+        String filter = contentFilter == null ? "" : contentFilter.trim().toLowerCase();
+        List<CItem> shown = new ArrayList<>();
+        for (CItem it : scanContent()) {
+            boolean catOk = switch (contentCat) {
+                case "Mods" -> it.kind == Kind.MOD;
+                case "Resource Packs" -> it.kind == Kind.RESOURCEPACK;
+                case "Shaders" -> it.kind == Kind.SHADER;
+                case "Disabled" -> !it.enabled;
+                default -> true;
+            };
+            if (!catOk) continue;
+            if (!filter.isEmpty() && !it.name.toLowerCase().contains(filter)) continue;
+            shown.add(it);
+        }
+
+        if (shown.isEmpty()) {
+            JLabel empty = muted(filter.isEmpty()
+                    ? "Nothing here yet — use “Add” or “Browse Modrinth”, or drag files onto this list."
+                    : "Nothing matches “" + contentFilter + "”.");
+            empty.setAlignmentX(Component.LEFT_ALIGNMENT);
+            empty.setBorder(new EmptyBorder(14, 4, 0, 0));
+            contentListHost.add(empty);
+        } else {
+            for (CItem it : shown) {
+                contentListHost.add(contentRow(it));
+                contentListHost.add(Box.createVerticalStrut(8));
+            }
+        }
+        contentListHost.revalidate();
+        contentListHost.repaint();
+    }
+
+    /** A Dawn-style content row: icon, name + by-author · source, type badge, version, update/gear/toggle/remove. */
+    private JComponent contentRow(CItem it) {
+        boolean disabled = !it.enabled;
+        JPanel cardP = roundCard(false);
+        cardP.setLayout(new BorderLayout(14, 0));
+        cardP.setBorder(new EmptyBorder(8, 14, 8, 12));
+        cardP.setMaximumSize(new Dimension(Integer.MAX_VALUE, 64));
+
+        JLabel tile = it.icon != null
+                ? new JLabel(new ImageIcon(it.icon.getScaledInstance(36, 36, Image.SCALE_SMOOTH)))
+                : new JLabel(new ImageIcon(makeLetterTile(
+                        it.name.isBlank() ? "?" : it.name.substring(0, 1).toUpperCase(), 36,
+                        disabled ? new Color(0x55585F) : kindColor(it.kind))));
         tile.setPreferredSize(new Dimension(40, 40));
         cardP.add(tile, BorderLayout.WEST);
 
         JPanel txt = new JPanel();
         txt.setOpaque(false);
         txt.setLayout(new BoxLayout(txt, BoxLayout.Y_AXIS));
-        JLabel name = new JLabel(Mods.displayName(jar));
+        JLabel name = new JLabel(it.name);
         name.setForeground(disabled ? MUTED : TEXT);
-        name.setFont(new Font(DISPLAY_FAMILY, Font.BOLD, 15));
+        name.setFont(font(DISPLAY_FAMILY, Font.BOLD, 15));
         name.setAlignmentX(Component.LEFT_ALIGNMENT);
-        JLabel state = new JLabel(disabled ? "✗ disabled" : "✓ enabled");
-        state.setForeground(disabled ? new Color(0xC25B5B) : new Color(0x66BB6A));
-        state.setAlignmentX(Component.LEFT_ALIGNMENT);
-        txt.add(name);
-        txt.add(Box.createVerticalStrut(3));
-        txt.add(state);
+        // Subline is just the source word — "Custom" or "Modrinth" (no author clutter).
+        JLabel subL = muted(it.source);
+        subL.setFont(font(UI_FAMILY, Font.PLAIN, 12));
+        subL.setAlignmentX(Component.LEFT_ALIGNMENT);
+        txt.add(name); txt.add(Box.createVerticalStrut(2)); txt.add(subL);
         cardP.add(txt, BorderLayout.CENTER);
 
-        // per-mod ON/OFF toggle + Remove
-        RoundButton tgl = new RoundButton(disabled ? "OFF" : "ON",
-                disabled ? new Color(0x55585F) : new Color(0x3C8C40));
-        tgl.setForeground(Color.WHITE);
-        tgl.setFont(new Font(UI_FAMILY, Font.BOLD, 14));
-        tgl.setPreferredSize(new Dimension(70, 36));
-        tgl.addActionListener(ev -> toggleModFile(jar));
-        RoundButton rem = new RoundButton("Remove", FIELD);
-        rem.setForeground(new Color(0xE57373));
-        rem.setFont(new Font(UI_FAMILY, Font.BOLD, 13));
-        rem.setPreferredSize(new Dimension(104, 36));
-        rem.addActionListener(ev -> removeModFile(jar));
-        JPanel east = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        // right cluster: [REALITY] · type badge · version · update · gear · toggle · remove
+        JPanel east = new JPanel(new FlowLayout(FlowLayout.RIGHT, 7, 0));
         east.setOpaque(false);
-        east.add(tgl);
+        boolean builtin = isRealityMod(it.id);
+        if (builtin) east.add(badge("REALITY", disabled ? new Color(0x3A3F4A) : ACCENT, Color.WHITE));
+        east.add(badge(kindLabel(it.kind), disabled ? new Color(0x3A3F4A) : kindColor(it.kind), Color.WHITE));
+        if (!it.version.isBlank()) {
+            JLabel ver = muted("v" + it.version);
+            ver.setFont(font(UI_FAMILY, Font.PLAIN, 12));
+            east.add(ver);
+        }
+        if (it.kind == Kind.MOD) {
+            JButton upd = iconGhost(new GlyphIcon("update", 16), "Check Modrinth for an update");
+            upd.addActionListener(e -> updateOne(it));
+            east.add(upd);
+        }
+        JButton gear = iconGhost(new GlyphIcon("settings", 16), "Open containing folder");
+        gear.addActionListener(e -> {
+            try { Desktop.getDesktop().open(it.file.getParent().toFile()); }
+            catch (Exception ex) { info("Couldn't open folder: " + ex.getMessage()); }
+        });
+        east.add(gear);
+        east.add(new ToggleSwitch(it.enabled, () -> toggleContent(it.file)));
+        JButton rem = new JButton(new GlyphIcon("close", 13));
+        rem.setToolTipText("Remove");
+        rem.setForeground(Color.WHITE);
+        rem.setBackground(STOP_RED);
+        rem.setFocusPainted(false);
+        rem.setBorder(new EmptyBorder(6, 8, 6, 8));
+        rem.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        rem.addActionListener(e -> removeContent(it));
         east.add(rem);
         cardP.add(east, BorderLayout.EAST);
-
-        cardP.addMouseListener(new java.awt.event.MouseAdapter() {
-            public void mouseEntered(java.awt.event.MouseEvent e) { hov[0] = true; cardP.repaint(); }
-            public void mouseExited(java.awt.event.MouseEvent e) { hov[0] = false; cardP.repaint(); }
-            public void mouseClicked(java.awt.event.MouseEvent e) { selMod = index; refreshMods(); }
-        });
         return cardP;
     }
 
-    /** The currently selected mod file, or null. */
+    // ---- content actions ----
+
+    private void toggleContent(Path f) {
+        try {
+            String n = f.getFileName().toString();
+            Path target = n.endsWith(".disabled")
+                    ? f.resolveSibling(n.substring(0, n.length() - ".disabled".length()))
+                    : f.resolveSibling(n + ".disabled");
+            Files.move(f, target, StandardCopyOption.REPLACE_EXISTING);
+        } catch (Exception ex) {
+            info("Couldn't toggle: " + ex.getMessage());
+        }
+        refreshMods();
+    }
+
+    private void removeContent(CItem it) {
+        if (!confirm("Remove \"" + it.name + "\"? Its files will be deleted.")) return;
+        try { deleteRecursively(it.file); } catch (Exception ex) { info("Couldn't remove: " + ex.getMessage()); }
+        refreshMods();
+    }
+
+    private static final String UPDATE_CONFIRM =
+            "It will replace the current mod with an updated version, data may be lost. Proceed? Yes/No";
+
+    private void updateOne(CItem it) {
+        if (it.kind != Kind.MOD) return;
+        if (JOptionPane.showConfirmDialog(frame, UPDATE_CONFIRM, "Update mod",
+                JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE) != JOptionPane.YES_OPTION) return;
+        String ver = config.selected().version;
+        new Thread(() -> {
+            try {
+                String f = Mods.updateMod(it.file, modsDir(), ver);
+                SwingUtilities.invokeLater(() -> {
+                    if (f == null) info("\"" + it.name + "\" is already up to date (or no Modrinth build for " + ver + ").");
+                    else { System.out.println("updated " + it.name + " → " + f); refreshMods(); }
+                });
+            } catch (Exception ex) {
+                SwingUtilities.invokeLater(() -> info("Couldn't update " + it.name + ": " + ex.getMessage()));
+            }
+        }, "update-one").start();
+    }
+
+    private void updateAllMods() {
+        if (JOptionPane.showConfirmDialog(frame, UPDATE_CONFIRM, "Update all mods",
+                JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE) != JOptionPane.YES_OPTION) return;
+        String ver = config.selected().version;
+        List<CItem> mods = new ArrayList<>();
+        for (CItem it : scanContent()) if (it.kind == Kind.MOD) mods.add(it);
+        new Thread(() -> {
+            int n = 0;
+            for (CItem it : mods) {
+                try { if (Mods.updateMod(it.file, modsDir(), ver) != null) n++; }
+                catch (Exception ex) { System.out.println("(update skipped " + it.name + ": " + ex.getMessage() + ")"); }
+            }
+            final int count = n;
+            SwingUtilities.invokeLater(() -> {
+                info(count == 0 ? "All mods are already up to date." : "Updated " + count + " mod" + (count == 1 ? "" : "s") + ".");
+                refreshMods();
+            });
+        }, "update-all").start();
+    }
+
+    /** "Add" button: file chooser scoped to the active category (jars for mods, zips for packs). */
+    private void addForCategory() {
+        Kind k = switch (contentCat) {
+            case "Resource Packs" -> Kind.RESOURCEPACK;
+            case "Shaders" -> Kind.SHADER;
+            default -> Kind.MOD;
+        };
+        JFileChooser fc = new JFileChooser();
+        if (k == Kind.MOD) fc.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter("Mod jars (*.jar)", "jar"));
+        else fc.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter("Pack archives (*.zip)", "zip"));
+        fc.setMultiSelectionEnabled(true);
+        if (fc.showOpenDialog(frame) != JFileChooser.APPROVE_OPTION) return;
+        if (k == Kind.MOD) copyJars(fc.getSelectedFiles());
+        else { copyPacks(fc.getSelectedFiles(), kindFolder(k)); refreshMods(); }
+    }
+
+    /** Dropped files: .jar → mods, .zip → the active category's folder (resourcepacks/shaderpacks). */
+    private void dropContent(File[] files) {
+        List<File> jars = new ArrayList<>(), zips = new ArrayList<>();
+        for (File f : files) {
+            String n = f.getName().toLowerCase();
+            if (n.endsWith(".jar")) jars.add(f);
+            else if (n.endsWith(".zip")) zips.add(f);
+        }
+        if (!jars.isEmpty()) copyJars(jars.toArray(new File[0]));
+        if (!zips.isEmpty()) {
+            Kind k = switch (contentCat) { case "Shaders" -> Kind.SHADER; default -> Kind.RESOURCEPACK; };
+            copyPacks(zips.toArray(new File[0]), kindFolder(k));
+        }
+        refreshMods();
+    }
+
+    /** A small rounded badge/pill with centered text (type labels, etc.). */
+    private JComponent badge(String text, Color bg, Color fg) {
+        JLabel l = new JLabel(text) {
+            @Override protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g2.setColor(bg);
+                g2.fillRoundRect(0, 0, getWidth(), getHeight(), 10, 10);
+                g2.dispose();
+                super.paintComponent(g);
+            }
+        };
+        l.setOpaque(false);
+        l.setForeground(fg);
+        l.setFont(font(UI_FAMILY, Font.BOLD, 11));
+        l.setBorder(new EmptyBorder(3, 9, 3, 9));
+        l.setHorizontalAlignment(SwingConstants.CENTER);
+        return l;
+    }
+
+    /** A borderless icon button that highlights on hover. */
+    private JButton iconGhost(Icon icon, String tip) {
+        JButton b = new JButton(icon);
+        b.setToolTipText(tip);
+        b.setForeground(MUTED);
+        b.setContentAreaFilled(false);
+        b.setBorderPainted(false);
+        b.setFocusPainted(false);
+        b.setBorder(new EmptyBorder(5, 6, 5, 6));
+        b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        return b;
+    }
+
+    // ---- profile picker synced to the active profile (used on Content / Worlds / Logs) ----
+
+    private JComboBox<String> makeProfileBox(Runnable onChange) {
+        JComboBox<String> box = new JComboBox<>();
+        box.setMaximumSize(new Dimension(220, 30));
+        box.setPreferredSize(new Dimension(190, 30));
+        fillProfileBox(box);
+        box.addActionListener(e -> {
+            if (syncingProfileBox) return;
+            String sel = (String) box.getSelectedItem();
+            if (sel != null && !sel.equals(config.selectedProfile) && config.find(sel) != null) {
+                config.selectedProfile = sel;
+                config.save();
+                refreshProfiles();     // keep Home/Profiles and the other pickers in sync
+                onChange.run();
+            }
+        });
+        return box;
+    }
+
+    private void fillProfileBox(JComboBox<String> box) {
+        syncingProfileBox = true;
+        box.removeAllItems();
+        for (Config.Profile p : config.profiles) box.addItem(p.name);
+        box.setSelectedItem(config.selectedProfile);
+        syncingProfileBox = false;
+    }
+
     private void addMod() {
         JFileChooser fc = new JFileChooser();
         fc.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter("Mod jars (*.jar)", "jar"));
@@ -1734,103 +2803,775 @@ public final class LauncherGui {
         }
     }
 
-    // ============================================================ SERVER tab
+    // ============================================================ SERVER tab (Dawn-style multi-server)
 
     private JComponent buildServerCard() {
+        serverCardLayout = new CardLayout();
+        serverCards = new JPanel(serverCardLayout);
+        serverCards.setOpaque(false);
+        serverCards.add(buildServerList(), "list");
+        serverCards.add(buildServerConsole(), "console");
+        return serverCards;
+    }
+
+    private JComponent buildServerList() {
         JPanel root = new JPanel(new BorderLayout(0, 10));
         root.setOpaque(false);
 
-        JPanel north = new JPanel();
+        JPanel north = new JPanel(new BorderLayout());
         north.setOpaque(false);
-        north.setLayout(new BoxLayout(north, BoxLayout.Y_AXIS));
-        north.add(heading("Host Server", "Run a server on this PC — friends on your WiFi join your IP."));
-
-        JPanel cfg = row();
-        serverVersionBox = new JComboBox<>();
-        serverVersionBox.setPreferredSize(new Dimension(130, 30));
-        serverLoaderBox = new JComboBox<>(new String[]{"fabric", "vanilla"});
-        serverRam = new JSlider(1, 16, 4);
-        serverRam.setPreferredSize(new Dimension(130, 30));
-        serverRamLabel = muted("4 GB");
-        serverRam.addChangeListener(e -> serverRamLabel.setText(serverRam.getValue() + " GB"));
-        cfg.add(muted("Version")); cfg.add(serverVersionBox);
-        cfg.add(muted("Loader")); cfg.add(serverLoaderBox);
-        cfg.add(muted("RAM")); cfg.add(serverRam); cfg.add(serverRamLabel);
-        north.add(cfg);
-
-        JPanel cfg2 = row();
-        serverEula = new JCheckBox("I agree to the Minecraft EULA (minecraft.net/eula)");
-        serverEula.setOpaque(false);
-        serverEula.setForeground(TEXT);
-        serverStartBtn = smallButton("Start Server");
-        serverStartBtn.addActionListener(e -> toggleServer());
-        cfg2.add(serverEula);
-        cfg2.add(serverStartBtn);
-        north.add(cfg2);
+        north.add(heading("Host Server",
+                "Create servers and run them on this PC — friends on your WiFi join your IP."), BorderLayout.CENTER);
+        RoundButton create = new RoundButton("+ Create Server", GREEN_DK);
+        create.setFont(font(DISPLAY_FAMILY, Font.BOLD, 14));
+        create.addActionListener(e -> createServerDialog());
+        JPanel cr = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        cr.setOpaque(false); cr.add(create);
+        north.add(cr, BorderLayout.EAST);
         root.add(north, BorderLayout.NORTH);
+
+        serverListHost = new JPanel();
+        serverListHost.setOpaque(false);
+        serverListHost.setLayout(new BoxLayout(serverListHost, BoxLayout.Y_AXIS));
+        JScrollPane sc = new JScrollPane(serverListHost);
+        sc.setOpaque(false); sc.getViewport().setOpaque(false); sc.setBorder(null);
+        sc.getVerticalScrollBar().setUnitIncrement(16);
+        root.add(sc, BorderLayout.CENTER);
+
+        JLabel ipNote = muted("<html>This PC: <b style='color:#EF4444'>" + ServerHost.localIp()
+                + "</b> &nbsp; port <b>25565</b> &nbsp; — WiFi friends use that; internet friends need "
+                + "port-forwarding or a free tunnel (playit.gg).</html>");
+        root.add(ipNote, BorderLayout.SOUTH);
+        return root;
+    }
+
+    private JComponent buildServerConsole() {
+        JPanel root = new JPanel(new BorderLayout(0, 8));
+        root.setOpaque(false);
+
+        JPanel top = new JPanel(new BorderLayout(10, 0));
+        top.setOpaque(false);
+        JButton back = smallButton("Servers");
+        back.setIcon(new GlyphIcon("back", 13));
+        back.setIconTextGap(7);
+        back.addActionListener(e -> { serverCardLayout.show(serverCards, "list"); refreshServers(); });
+        serverTitleLabel = new JLabel("Server");
+        serverTitleLabel.setForeground(TEXT);
+        serverTitleLabel.setFont(font(DISPLAY_FAMILY, Font.BOLD, 17));
+        serverStartBtn = smallButton("Start");
+        serverStartBtn.addActionListener(e -> toggleOpenServer());
+        JButton filesBtn = smallButton("Open files");
+        filesBtn.addActionListener(e -> {
+            Config.Server s = openServerName == null ? null : findServer(openServerName);
+            if (s != null) openServerFolder(s);
+        });
+        JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
+        left.setOpaque(false); left.add(back); left.add(serverTitleLabel);
+        JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        right.setOpaque(false); right.add(filesBtn); right.add(serverStartBtn);
+        top.add(left, BorderLayout.WEST);
+        top.add(right, BorderLayout.EAST);
+        root.add(top, BorderLayout.NORTH);
 
         serverConsole = new JTextArea();
         serverConsole.setEditable(false);
         serverConsole.setBackground(PANEL);
         serverConsole.setForeground(TEXT);
-        serverConsole.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
+        serverConsole.setFont(font(Font.MONOSPACED, Font.PLAIN, 12));
         serverConsole.setBorder(new EmptyBorder(8, 10, 8, 10));
-        serverConsole.setText("Pick a version + loader, tick the EULA, and Start Server.\n");
-        JScrollPane sc = new JScrollPane(serverConsole);
-        sc.setBorder(BorderFactory.createLineBorder(LINE));
-        root.add(sc, BorderLayout.CENTER);
+        serverConsoleScroll = new JScrollPane(serverConsole);
+        serverConsoleScroll.setBorder(BorderFactory.createLineBorder(LINE));
+        root.add(serverConsoleScroll, BorderLayout.CENTER);
 
-        JPanel south = new JPanel(new BorderLayout(0, 6));
-        south.setOpaque(false);
-        JLabel ipNote = muted("<html>This PC: <b style='color:#EF4444'>" + ServerHost.localIp()
-                + "</b> &nbsp; port <b>25565</b> &nbsp; — WiFi friends use that; internet friends need "
-                + "port-forwarding or a free tunnel (playit.gg).</html>");
         serverCmd = new JTextField();
-        serverCmd.putClientProperty("JTextField.placeholderText", "type a server command (e.g. say hi, op Gavin) and press Enter…");
+        serverCmd.putClientProperty("JTextField.placeholderText", "type a server command (e.g. say hi, time set day) and press Enter…");
         serverCmd.addActionListener(e -> {
-            if (serverHost != null && serverHost.isRunning()) {
+            ServerHost h = openServerName == null ? null : serverHosts.get(openServerName);
+            if (h != null && h.isRunning()) {
                 String c = serverCmd.getText().trim();
-                if (!c.isEmpty()) { serverHost.send(c); appendConsole("> " + c); serverCmd.setText(""); }
+                if (!c.isEmpty()) { h.send(c); appendToLog(openServerName, "> " + c); serverCmd.setText(""); }
             }
         });
-        south.add(ipNote, BorderLayout.NORTH);
-        south.add(serverCmd, BorderLayout.SOUTH);
-        root.add(south, BorderLayout.SOUTH);
+        root.add(serverCmd, BorderLayout.SOUTH);
         return root;
     }
 
-    private void toggleServer() {
-        if (serverHost != null && serverHost.isRunning()) {
-            serverHost.stop();
-            serverStartBtn.setText("Start Server");
-            return;
-        }
-        if (!serverEula.isSelected()) { info("Tick the EULA agreement first (it's required to run a server)."); return; }
-        // populate version list lazily
-        if (serverVersionBox.getItemCount() == 0) {
-            for (String v : versionChoices()) serverVersionBox.addItem(v);
-            serverVersionBox.setSelectedItem(serverVersionBox.getItemCount() > 0 ? "26.3" : null);
-        }
-        String ver = String.valueOf(serverVersionBox.getSelectedItem());
-        String loader = String.valueOf(serverLoaderBox.getSelectedItem());
-        int ram = serverRam.getValue() * 1024;
-        serverConsole.setText("");
-        serverStartBtn.setText("Stop Server");
-        serverHost = new ServerHost();
-        new Thread(() -> {
-            try {
-                serverHost.start(ver, loader, ram, line -> SwingUtilities.invokeLater(() -> appendConsole(line)));
-            } catch (Exception ex) {
-                SwingUtilities.invokeLater(() -> { appendConsole("!! " + ex.getMessage()); serverStartBtn.setText("Start Server"); });
+    /** Rebuild the server card list from config.servers. */
+    private void refreshServers() {
+        if (serverListHost == null) return;
+        serverListHost.removeAll();
+        if (config.servers.isEmpty()) {
+            JLabel empty = muted("No servers yet — click “+ Create Server” to make one.");
+            empty.setBorder(new EmptyBorder(18, 4, 0, 0));
+            empty.setAlignmentX(Component.LEFT_ALIGNMENT);
+            serverListHost.add(empty);
+        } else {
+            for (Config.Server s : config.servers) {
+                serverListHost.add(serverCardRow(s));
+                serverListHost.add(Box.createVerticalStrut(8));
             }
-        }, "server-start").start();
+        }
+        serverListHost.revalidate();
+        serverListHost.repaint();
     }
 
-    private void appendConsole(String line) {
-        if (serverConsole == null) return;
-        serverConsole.append(line + "\n");
-        serverConsole.setCaretPosition(serverConsole.getDocument().getLength());
-        if (line.contains("== Server stopped ==") && serverStartBtn != null) serverStartBtn.setText("Start Server");
+    private JComponent serverCardRow(Config.Server s) {
+        boolean running = serverHosts.containsKey(s.name) && serverHosts.get(s.name).isRunning();
+        JPanel cardP = new JPanel(new BorderLayout(14, 0)) {
+            @Override protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g2.setColor(PANEL);
+                g2.fillRoundRect(0, 0, getWidth(), getHeight(), 14, 14);
+                if (running) {
+                    g2.setStroke(new BasicStroke(1.5f)); g2.setColor(GREEN);
+                    g2.drawRoundRect(1, 1, getWidth() - 3, getHeight() - 3, 14, 14);
+                }
+                g2.dispose();
+            }
+        };
+        cardP.setOpaque(false);
+        cardP.setBorder(new EmptyBorder(10, 14, 10, 14));
+        cardP.setMaximumSize(new Dimension(Integer.MAX_VALUE, 70));
+        cardP.setAlignmentX(Component.LEFT_ALIGNMENT);
+        cardP.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+
+        String initial = (s.name == null || s.name.isBlank()) ? "S" : s.name.substring(0, 1).toUpperCase();
+        JLabel tile = new JLabel(new ImageIcon(makeLetterTile(initial, 40,
+                running ? GREEN_DK : ACCENT)));
+        tile.setPreferredSize(new Dimension(44, 44));
+        cardP.add(tile, BorderLayout.WEST);
+
+        JPanel txt = new JPanel();
+        txt.setOpaque(false);
+        txt.setLayout(new BoxLayout(txt, BoxLayout.Y_AXIS));
+        JLabel name = new JLabel(s.name);
+        name.setForeground(TEXT);
+        name.setFont(font(DISPLAY_FAMILY, Font.BOLD, 16));
+        name.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JLabel meta = new JLabel("<html>" + cap(s.loader) + " " + s.version + "  ·  " + (s.ramMb / 1024) + " GB"
+                + "  ·  <font color='#9AA0AA'>" + joinAddress(s) + "</font>"
+                + (s.tunnel ? "  ·  <font color='#EF4444'>public (playit)</font>" : "")
+                + (running ? "  ·  <font color='#4CAF50'>running</font>"
+                           : "  ·  <font color='#9AA0AA'>stopped</font>") + "</html>");
+        meta.setFont(font(DISPLAY_FAMILY, Font.PLAIN, 13));
+        meta.setAlignmentX(Component.LEFT_ALIGNMENT);
+        txt.add(name); txt.add(Box.createVerticalStrut(2)); txt.add(meta);
+        cardP.add(txt, BorderLayout.CENTER);
+
+        JPanel btns = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        btns.setOpaque(false);
+        RoundButton go = new RoundButton(running ? "Stop" : "Start", running ? ACCENT : GREEN_DK);
+        go.setFont(font(UI_FAMILY, Font.BOLD, 14));
+        go.addActionListener(e -> {
+            if (serverHosts.containsKey(s.name) && serverHosts.get(s.name).isRunning()) stopServer(s);
+            else startServer(s);
+        });
+        JButton files = new JButton("Files");
+        files.setContentAreaFilled(false); files.setBorderPainted(false); files.setFocusPainted(false);
+        files.setForeground(MUTED);
+        files.setFont(font(UI_FAMILY, Font.BOLD, 13));
+        files.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        files.setToolTipText("Open this server's folder (server.properties, world, mods)");
+        files.addActionListener(e -> openServerFolder(s));
+        JButton gear = new JButton(new GlyphIcon("settings", 16));
+        gear.setContentAreaFilled(false); gear.setBorderPainted(false); gear.setFocusPainted(false);
+        gear.setForeground(MUTED);
+        gear.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        gear.setToolTipText("Edit server");
+        gear.addActionListener(e -> editServerDialog(s));
+        btns.add(go); btns.add(files); btns.add(gear);
+        cardP.add(btns, BorderLayout.EAST);
+
+        cardP.addMouseListener(new java.awt.event.MouseAdapter() {
+            public void mouseClicked(java.awt.event.MouseEvent e) { openServerConsole(s); }
+        });
+        return cardP;
+    }
+
+    private static String cap(String s) {
+        if (s == null || s.isEmpty()) return s;
+        return Character.toUpperCase(s.charAt(0)) + s.substring(1);
+    }
+
+    private Path serverDir(Config.Server s) {
+        String safe = s.name.replaceAll("[^a-zA-Z0-9-_ ]", "_").trim();
+        return ROOT.resolve(Path.of("run", "server", safe.isEmpty() ? "server" : safe));
+    }
+
+    /** Open a server's folder (server.properties, world, mods) in the system file manager. */
+    private void openServerFolder(Config.Server s) {
+        try {
+            Path d = serverDir(s);
+            Files.createDirectories(d);
+            Desktop.getDesktop().open(d.toFile());
+        } catch (Exception ex) {
+            info("Couldn't open the server folder: " + ex.getMessage());
+        }
+    }
+
+    private JTextArea logFor(String serverName) {
+        return serverLogs.computeIfAbsent(serverName, k -> {
+            JTextArea ta = new JTextArea();
+            ta.setEditable(false);
+            ta.setBackground(PANEL);
+            ta.setForeground(TEXT);
+            ta.setFont(font(Font.MONOSPACED, Font.PLAIN, 12));
+            ta.setBorder(new EmptyBorder(8, 10, 8, 10));
+            return ta;
+        });
+    }
+
+    private void appendToLog(String serverName, String line) {
+        JTextArea ta = logFor(serverName);
+        ta.append(line + "\n");
+        javax.swing.text.Document doc = ta.getDocument();
+        int over = doc.getLength() - LOG_MAX_CHARS;
+        if (over > 0) {
+            try { doc.remove(0, over); } catch (javax.swing.text.BadLocationException ignored) { }
+        }
+        ta.setCaretPosition(ta.getDocument().getLength());
+        if (line.contains("== Server stopped ==")) {
+            SwingUtilities.invokeLater(() -> {
+                if (serverName.equals(openServerName)) serverStartBtn.setText("Start");
+                refreshServers();
+            });
+        }
+    }
+
+    /** Agree to the Minecraft EULA once (required to host). */
+    private boolean ensureEula() {
+        if (config.eulaAccepted) return true;
+        int r = JOptionPane.showConfirmDialog(frame,
+                "Running a server means you agree to the Minecraft EULA (minecraft.net/eula).\nAgree and continue?",
+                "Minecraft EULA", JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
+        if (r == JOptionPane.YES_OPTION) { config.eulaAccepted = true; config.save(); return true; }
+        return false;
+    }
+
+    private void startServer(Config.Server s) {
+        if (!ensureEula()) return;
+        ServerHost existing = serverHosts.get(s.name);
+        if (existing != null && existing.isRunning()) { openServerConsole(s); return; }
+        ServerHost host = new ServerHost();
+        serverHosts.put(s.name, host);
+        logFor(s.name).setText("");
+        Path dir = serverDir(s);
+        openServerConsole(s);
+        serverStartBtn.setText("Stop");
+        new Thread(() -> {
+            try {
+                host.start(s.version, s.loader, s.ramMb, s.port, s.bindIp, s.tunnel, dir,
+                        line -> SwingUtilities.invokeLater(() -> appendToLog(s.name, line)));
+            } catch (Exception ex) {
+                SwingUtilities.invokeLater(() -> appendToLog(s.name, "!! " + ex.getMessage()));
+            }
+        }, "server-start-" + s.name).start();
+        SwingUtilities.invokeLater(this::refreshServers);
+    }
+
+    private void stopServer(Config.Server s) {
+        ServerHost h = serverHosts.get(s.name);
+        if (h != null) h.stop();
+        if (s.name.equals(openServerName) && serverStartBtn != null) serverStartBtn.setText("Start");
+        refreshServers();
+    }
+
+    private void toggleOpenServer() {
+        if (openServerName == null) return;
+        Config.Server s = findServer(openServerName);
+        if (s == null) return;
+        ServerHost h = serverHosts.get(s.name);
+        if (h != null && h.isRunning()) stopServer(s);
+        else startServer(s);
+    }
+
+    /** The address friends on this network type in to join: LAN IP, plus the port if it isn't the default. */
+    private static String joinAddress(Config.Server s) {
+        String ip = (s.bindIp != null && !s.bindIp.isBlank()) ? s.bindIp.trim() : ServerHost.localIp();
+        return s.port == 25565 ? ip : ip + ":" + s.port;
+    }
+
+    private void openServerConsole(Config.Server s) {
+        openServerName = s.name;
+        serverTitleLabel.setText(s.name + "  —  " + cap(s.loader) + " " + s.version + "  —  join " + joinAddress(s));
+        serverConsoleScroll.setViewportView(logFor(s.name));
+        boolean running = serverHosts.containsKey(s.name) && serverHosts.get(s.name).isRunning();
+        serverStartBtn.setText(running ? "Stop" : "Start");
+        serverCardLayout.show(serverCards, "console");
+    }
+
+    private Config.Server findServer(String name) {
+        for (Config.Server s : config.servers) if (s.name.equals(name)) return s;
+        return null;
+    }
+
+    private void createServerDialog() { serverDialog(null); }
+    private void editServerDialog(Config.Server s) { serverDialog(s); }
+
+    private void serverDialog(Config.Server existing) {
+        boolean isNew = existing == null;
+        JTextField nameF = new JTextField(isNew ? "" : existing.name, 18);
+        JComboBox<String> verF = new JComboBox<>();
+        verF.setEditable(true);
+        String verFdefault = fillVersionBox(verF);
+        if (verF.getItemCount() == 0) verF.addItem("26.3");
+        JComboBox<String> loadF = new JComboBox<>(new String[]{"fabric", "vanilla"});
+        int startGb = isNew ? 4 : Math.max(1, existing.ramMb / 1024);
+        JSlider ramF = new JSlider(1, 16, startGb);
+        JLabel ramL = muted(startGb + " GB");
+        ramF.addChangeListener(e -> ramL.setText(ramF.getValue() + " GB"));
+        JTextField portF = new JTextField(isNew ? "25565" : String.valueOf(existing.port), 6);
+        JTextField ipF = new JTextField(isNew ? "" : existing.bindIp, 14);
+        JCheckBox tunnelF = new JCheckBox("Make public worldwide (playit.gg tunnel)", !isNew && existing.tunnel);
+        if (!isNew) { verF.setSelectedItem(existing.version); loadF.setSelectedItem(existing.loader); }
+        else verF.setSelectedItem(onlineCache.contains("26.3") || Launcher.installedVersions().contains("26.3") ? "26.3" : verFdefault);
+
+        JPanel form = new JPanel(new GridLayout(0, 1, 0, 6));
+        form.add(new JLabel("Server name")); form.add(nameF);
+        form.add(new JLabel("Version")); form.add(verF);
+        form.add(new JLabel("Loader (fabric supports mods)")); form.add(loadF);
+        JPanel ramRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        ramRow.add(new JLabel("RAM")); ramRow.add(ramF); ramRow.add(ramL);
+        form.add(ramRow);
+        form.add(new JLabel("Port")); form.add(portF);
+        form.add(new JLabel("Bind IP (blank = all networks — the usual choice)")); form.add(ipF);
+        form.add(tunnelF);
+
+        if (isNew) {
+            int r = JOptionPane.showConfirmDialog(frame, form, "Create Server",
+                    JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
+            if (r != JOptionPane.OK_OPTION) return;
+        } else {
+            Object[] opts = {"Save", "Delete", "Cancel"};
+            int r = JOptionPane.showOptionDialog(frame, form, "Edit Server",
+                    JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, opts, "Save");
+            if (r == 2 || r == JOptionPane.CLOSED_OPTION) return;
+            if (r == 1) {
+                if (JOptionPane.showConfirmDialog(frame,
+                        "Delete server \"" + existing.name + "\"? (Its files on disk are kept.)",
+                        "Delete server", JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) return;
+                ServerHost h = serverHosts.get(existing.name);
+                if (h != null) h.stop();
+                config.servers.remove(existing);
+                config.save();
+                refreshServers();
+                return;
+            }
+        }
+        String nm = nameF.getText().trim();
+        if (nm.isEmpty()) { info("Give the server a name."); return; }
+        String ver = String.valueOf(verF.getSelectedItem());
+        if (ver.startsWith(VER_HDR)) { info("Please pick a Minecraft version."); return; }
+        String loader = String.valueOf(loadF.getSelectedItem());
+        int ram = ramF.getValue() * 1024;
+        int port = 25565;
+        try { port = Integer.parseInt(portF.getText().trim()); } catch (Exception ignore) { }
+        if (port < 1 || port > 65535) { info("Port must be between 1 and 65535."); return; }
+        String bindIp = ipF.getText().trim();
+        if (isNew) {
+            if (findServer(nm) != null) { info("A server named \"" + nm + "\" already exists."); return; }
+            Config.Server ns = new Config.Server(nm, ver, loader, ram);
+            ns.port = port; ns.bindIp = bindIp; ns.tunnel = tunnelF.isSelected();
+            config.servers.add(ns);
+        } else {
+            existing.name = nm; existing.version = ver; existing.loader = loader; existing.ramMb = ram;
+            existing.port = port; existing.bindIp = bindIp; existing.tunnel = tunnelF.isSelected();
+        }
+        config.save();
+        refreshServers();
+    }
+
+    // ========================================================= CONTENT tabs
+    //  Shaders, Texture Packs, Worlds and Logs — each works on the active
+    //  profile's game folder (run/<gameDir>/{shaderpacks,resourcepacks,saves,logs}).
+
+    /** The active profile's game directory (where mods/worlds/packs/logs live). */
+    private Path gameDir() { return ROOT.resolve(config.selected().gameDir); }
+
+    /** Open one of the active profile's sub-folders in the system file manager. */
+    private void openSub(String sub) {
+        try {
+            Path d = gameDir().resolve(sub);
+            Files.createDirectories(d);
+            Desktop.getDesktop().open(d.toFile());
+        } catch (Exception ex) {
+            info("Couldn't open folder: " + ex.getMessage());
+        }
+    }
+
+    // -------------------------------------- shared helper: copy pack archives
+
+    private void copyPacks(File[] files, String sub) {
+        try {
+            Path dir = gameDir().resolve(sub);
+            Files.createDirectories(dir);
+            int n = 0;
+            for (File f : files) {
+                if (!f.getName().toLowerCase().endsWith(".zip")) continue;
+                Files.copy(f.toPath(), dir.resolve(f.getName()), StandardCopyOption.REPLACE_EXISTING);
+                System.out.println("added to " + sub + ": " + f.getName());
+                n++;
+            }
+            if (n == 0) info("Those weren't .zip files — add a pack archive.");
+        } catch (Exception ex) {
+            info("Couldn't add pack: " + ex.getMessage());
+        }
+    }
+
+    // ----------------------------------------------------------- Worlds tab
+
+    private JComponent buildWorldsTab() {
+        JPanel root = new JPanel(new BorderLayout(10, 10));
+        root.setOpaque(false);
+        worldHeading = heading("Worlds", "Single-player worlds in this profile.");
+
+        JPanel controls = new JPanel(new BorderLayout(10, 0));
+        controls.setOpaque(false);
+        controls.setBorder(new EmptyBorder(10, 0, 4, 0));
+        JPanel wleft = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        wleft.setOpaque(false);
+        wleft.add(muted("Profile"));
+        worldProfileBox = makeProfileBox(this::refreshWorlds);
+        wleft.add(worldProfileBox);
+        controls.add(wleft, BorderLayout.WEST);
+        JPanel toolbar = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        toolbar.setOpaque(false);
+        JButton open = smallButton("Open folder");
+        JButton refreshB = smallButton("Refresh");
+        open.addActionListener(e -> openSub("saves"));
+        refreshB.addActionListener(e -> refreshWorlds());
+        toolbar.add(open); toolbar.add(refreshB);
+        controls.add(toolbar, BorderLayout.EAST);
+
+        JPanel north = new JPanel(new BorderLayout());
+        north.setOpaque(false);
+        north.add(worldHeading, BorderLayout.NORTH);
+        north.add(controls, BorderLayout.SOUTH);
+        root.add(north, BorderLayout.NORTH);
+
+        worldListHost = new JPanel();
+        worldListHost.setOpaque(false);
+        worldListHost.setLayout(new BoxLayout(worldListHost, BoxLayout.Y_AXIS));
+        JScrollPane sc = new JScrollPane(worldListHost);
+        sc.setOpaque(false); sc.getViewport().setOpaque(false); sc.setBorder(null);
+        sc.getVerticalScrollBar().setUnitIncrement(16);
+        root.add(sc, BorderLayout.CENTER);
+        return root;
+    }
+
+    private void refreshWorlds() {
+        if (worldListHost == null) return;
+        if (worldProfileBox != null) fillProfileBox(worldProfileBox);
+        Config.Profile p = config.selected();
+        worldHeading.setText("<html><b style='font-size:20px'>Worlds</b> &nbsp; "
+                + "<font color='#9AA0AA' style='font-size:13px'>" + p.name + " · saves folder</font></html>");
+        worldListHost.removeAll();
+        Path dir = gameDir().resolve("saves");
+        List<Path> worlds = new ArrayList<>();
+        if (Files.isDirectory(dir)) {
+            try (Stream<Path> s = Files.list(dir)) {
+                s.filter(Files::isDirectory)
+                 .filter(x -> !x.getFileName().toString().startsWith("."))
+                 .sorted((a, b) -> Long.compare(modMs(b), modMs(a)))
+                 .forEach(worlds::add);
+            } catch (Exception ignored) { }
+        }
+        if (worlds.isEmpty()) {
+            JLabel e = muted("No worlds yet — create one in-game and it'll show up here.");
+            e.setAlignmentX(Component.LEFT_ALIGNMENT);
+            e.setBorder(new EmptyBorder(14, 4, 0, 0));
+            worldListHost.add(e);
+        } else {
+            for (Path w : worlds) {
+                worldListHost.add(worldRow(w));
+                worldListHost.add(Box.createVerticalStrut(8));
+            }
+        }
+        worldListHost.revalidate();
+        worldListHost.repaint();
+    }
+
+    private JComponent worldRow(Path world) {
+        String name = world.getFileName().toString();
+        Path levelDat = world.resolve("level.dat");
+        Path forTime = Files.exists(levelDat) ? levelDat : world;
+
+        JPanel cardP = roundCard(false);
+        cardP.setLayout(new BorderLayout(14, 0));
+        cardP.setBorder(new EmptyBorder(10, 14, 10, 14));
+        cardP.setMaximumSize(new Dimension(Integer.MAX_VALUE, 70));
+
+        String initial = name.isBlank() ? "W" : name.substring(0, 1).toUpperCase();
+        JLabel tile = new JLabel(new ImageIcon(makeLetterTile(initial, 40, GREEN_DK)));
+        tile.setPreferredSize(new Dimension(44, 44));
+        cardP.add(tile, BorderLayout.WEST);
+
+        JPanel txt = new JPanel();
+        txt.setOpaque(false);
+        txt.setLayout(new BoxLayout(txt, BoxLayout.Y_AXIS));
+        JLabel nameL = new JLabel(name);
+        nameL.setForeground(TEXT);
+        nameL.setFont(font(DISPLAY_FAMILY, Font.BOLD, 16));
+        nameL.setAlignmentX(Component.LEFT_ALIGNMENT);
+        final String played = ago(forTime);
+        JLabel meta = muted("Last played " + played + "  ·  …");
+        meta.setFont(font(DISPLAY_FAMILY, Font.PLAIN, 13));
+        meta.setAlignmentX(Component.LEFT_ALIGNMENT);
+        // dirSize walks the whole world recursively — do it off the UI thread so big
+        // worlds don't freeze the Worlds tab, then fill in the size when ready.
+        new Thread(() -> {
+            String size = humanSize(dirSize(world));
+            SwingUtilities.invokeLater(() -> meta.setText("Last played " + played + "  ·  " + size));
+        }, "world-size").start();
+        txt.add(nameL); txt.add(Box.createVerticalStrut(2)); txt.add(meta);
+        cardP.add(txt, BorderLayout.CENTER);
+
+        JButton open = smallButton("Open");
+        open.addActionListener(e -> {
+            try { Desktop.getDesktop().open(world.toFile()); }
+            catch (Exception ex) { info("Couldn't open folder: " + ex.getMessage()); }
+        });
+        JButton delete = smallButton("Delete");
+        delete.addActionListener(e -> {
+            int r = JOptionPane.showConfirmDialog(frame,
+                    "Permanently delete the world \"" + name + "\"?\nThis cannot be undone.",
+                    "Delete world", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
+            if (r != JOptionPane.YES_OPTION) return;
+            try { deleteRecursively(world); } catch (Exception ex) { info("Couldn't delete: " + ex.getMessage()); }
+            refreshWorlds();
+        });
+        JPanel btns = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        btns.setOpaque(false); btns.add(open); btns.add(delete);
+        cardP.add(btns, BorderLayout.EAST);
+        return cardP;
+    }
+
+    // ------------------------------------------------------------- Logs tab
+
+    private JComponent buildLogsTab() {
+        JPanel root = new JPanel(new BorderLayout(10, 10));
+        root.setOpaque(false);
+        logHeading = heading("Logs", "Game logs for the active profile.");
+
+        JPanel controls = new JPanel(new BorderLayout(10, 0));
+        controls.setOpaque(false);
+        controls.setBorder(new EmptyBorder(10, 0, 4, 0));
+        JPanel lleft = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        lleft.setOpaque(false);
+        lleft.add(muted("Profile"));
+        logProfileBox = makeProfileBox(this::refreshLogs);
+        lleft.add(logProfileBox);
+        controls.add(lleft, BorderLayout.WEST);
+        JPanel toolbar = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        toolbar.setOpaque(false);
+        JButton open = smallButton("Open folder");
+        JButton refreshB = smallButton("Refresh");
+        open.addActionListener(e -> openSub("logs"));
+        refreshB.addActionListener(e -> refreshLogs());
+        toolbar.add(open); toolbar.add(refreshB);
+        controls.add(toolbar, BorderLayout.EAST);
+
+        JPanel north = new JPanel(new BorderLayout());
+        north.setOpaque(false);
+        north.add(logHeading, BorderLayout.NORTH);
+        north.add(controls, BorderLayout.SOUTH);
+        root.add(north, BorderLayout.NORTH);
+
+        logListHost = new JPanel();
+        logListHost.setOpaque(false);
+        logListHost.setLayout(new BoxLayout(logListHost, BoxLayout.Y_AXIS));
+        JScrollPane listScroll = new JScrollPane(logListHost);
+        listScroll.setBorder(BorderFactory.createLineBorder(LINE));
+        listScroll.getViewport().setBackground(PANEL);
+        listScroll.getVerticalScrollBar().setUnitIncrement(16);
+        listScroll.setPreferredSize(new Dimension(230, 10));
+
+        logView = new JTextArea();
+        logView.setEditable(false);
+        logView.setBackground(PANEL);
+        logView.setForeground(TEXT);
+        logView.setFont(font(Font.MONOSPACED, Font.PLAIN, 12));
+        logView.setBorder(new EmptyBorder(8, 10, 8, 10));
+        logViewScroll = new JScrollPane(logView);
+        logViewScroll.setBorder(BorderFactory.createLineBorder(LINE));
+        logViewScroll.getViewport().setBackground(PANEL);
+
+        JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, listScroll, logViewScroll);
+        split.setDividerLocation(230);
+        split.setBorder(null);
+        split.setOpaque(false);
+        root.add(split, BorderLayout.CENTER);
+        return root;
+    }
+
+    private void refreshLogs() {
+        if (logListHost == null) return;
+        if (logProfileBox != null) fillProfileBox(logProfileBox);
+        Config.Profile p = config.selected();
+        logHeading.setText("<html><b style='font-size:20px'>Logs</b> &nbsp; "
+                + "<font color='#9AA0AA' style='font-size:13px'>" + p.name + " · logs folder</font></html>");
+        logListHost.removeAll();
+        Path dir = gameDir().resolve("logs");
+        List<Path> files = new ArrayList<>();
+        if (Files.isDirectory(dir)) {
+            try (Stream<Path> s = Files.list(dir)) {
+                s.filter(Files::isRegularFile)
+                 .filter(f -> { String n = f.getFileName().toString().toLowerCase();
+                                return n.endsWith(".log") || n.endsWith(".log.gz") || n.endsWith(".txt"); })
+                 .forEach(files::add);
+            } catch (Exception ignored) { }
+        }
+        // latest.log pinned to the top, then newest-modified first
+        files.sort((a, b) -> {
+            boolean la = a.getFileName().toString().equalsIgnoreCase("latest.log");
+            boolean lb = b.getFileName().toString().equalsIgnoreCase("latest.log");
+            if (la != lb) return la ? -1 : 1;
+            return Long.compare(modMs(b), modMs(a));
+        });
+        if (files.isEmpty()) {
+            JLabel e = muted("No logs");
+            e.setAlignmentX(Component.LEFT_ALIGNMENT);
+            e.setBorder(new EmptyBorder(14, 8, 0, 0));
+            logListHost.add(e);
+            logView.setText("No logs yet — launch this profile to generate logs.\n");
+        } else {
+            for (Path f : files) logListHost.add(logRow(f));
+            loadLog(files.get(0));
+        }
+        logListHost.revalidate();
+        logListHost.repaint();
+    }
+
+    /** A clickable log-file row; clicking loads it into the viewer on the right. */
+    private JComponent logRow(Path f) {
+        JPanel card = new JPanel(new BorderLayout());
+        card.setBackground(SEL);
+        card.setBorder(new EmptyBorder(9, 12, 9, 12));
+        card.setMaximumSize(new Dimension(Integer.MAX_VALUE, 54));
+        card.setAlignmentX(Component.LEFT_ALIGNMENT);
+        card.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+
+        JPanel txt = new JPanel();
+        txt.setOpaque(false);
+        txt.setLayout(new BoxLayout(txt, BoxLayout.Y_AXIS));
+        JLabel name = new JLabel(f.getFileName().toString());
+        name.setForeground(TEXT);
+        name.setFont(font(UI_FAMILY, Font.BOLD, 13));
+        name.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JLabel size = muted(humanSize(dirSize(f)));
+        size.setFont(font(UI_FAMILY, Font.PLAIN, 11));
+        size.setAlignmentX(Component.LEFT_ALIGNMENT);
+        txt.add(name); txt.add(size);
+        card.add(txt, BorderLayout.CENTER);
+
+        card.addMouseListener(new java.awt.event.MouseAdapter() {
+            public void mouseClicked(java.awt.event.MouseEvent e) { loadLog(f); }
+            public void mouseEntered(java.awt.event.MouseEvent e) { card.setBackground(SELHOVER); }
+            public void mouseExited(java.awt.event.MouseEvent e) { card.setBackground(SEL); }
+        });
+
+        JPanel wrap = new JPanel(new BorderLayout());
+        wrap.setOpaque(false);
+        wrap.setBorder(new EmptyBorder(3, 3, 3, 3));
+        wrap.add(card, BorderLayout.CENTER);
+        wrap.setMaximumSize(new Dimension(Integer.MAX_VALUE, 60));
+        wrap.setAlignmentX(Component.LEFT_ALIGNMENT);
+        return wrap;
+    }
+
+    /** Read a log file (gzip-aware) into the viewer, showing the tail if it's huge. */
+    private void loadLog(Path f) {
+        if (logView == null) return;
+        logView.setText("Loading " + f.getFileName() + "…");
+        new Thread(() -> {
+            String content;
+            try {
+                byte[] raw;
+                if (f.getFileName().toString().toLowerCase().endsWith(".gz")) {
+                    try (java.util.zip.GZIPInputStream in =
+                                 new java.util.zip.GZIPInputStream(Files.newInputStream(f))) {
+                        raw = in.readAllBytes();
+                    }
+                } else {
+                    raw = Files.readAllBytes(f);
+                }
+                content = new String(raw, StandardCharsets.UTF_8);
+                int cap = 500_000;
+                if (content.length() > cap) {
+                    content = "… (showing the last " + (cap / 1000) + " KB of "
+                            + humanSize(raw.length) + ") …\n\n" + content.substring(content.length() - cap);
+                }
+            } catch (Exception ex) {
+                content = "Couldn't read " + f.getFileName() + ": " + ex.getMessage();
+            }
+            final String c = content;
+            SwingUtilities.invokeLater(() -> {
+                logView.setText(c);
+                logView.setCaretPosition(logView.getDocument().getLength());  // jump to newest lines
+            });
+        }, "load-log").start();
+    }
+
+    // -------------------------------------------------- content tab helpers
+
+    /** A rounded PANEL-coloured card background (shared by pack/world rows). */
+    private JPanel roundCard(boolean highlight) {
+        JPanel cardP = new JPanel() {
+            @Override protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g2.setColor(PANEL);
+                g2.fillRoundRect(0, 0, getWidth(), getHeight(), 14, 14);
+                if (highlight) {
+                    g2.setStroke(new BasicStroke(1.5f)); g2.setColor(ACCENT);
+                    g2.drawRoundRect(1, 1, getWidth() - 3, getHeight() - 3, 14, 14);
+                }
+                g2.dispose();
+            }
+        };
+        cardP.setOpaque(false);
+        cardP.setAlignmentX(Component.LEFT_ALIGNMENT);
+        return cardP;
+    }
+
+    private static long modMs(Path p) {
+        try { return Files.getLastModifiedTime(p).toMillis(); } catch (Exception e) { return 0; }
+    }
+
+    private static String ago(Path p) {
+        long t = modMs(p);
+        if (t <= 0) return "unknown";
+        return new java.text.SimpleDateFormat("MMM d, yyyy").format(new java.util.Date(t));
+    }
+
+    private static String humanSize(long b) {
+        if (b < 1024) return b + " B";
+        double k = b / 1024.0;
+        if (k < 1024) return String.format("%.0f KB", k);
+        double m = k / 1024.0;
+        if (m < 1024) return String.format("%.1f MB", m);
+        return String.format("%.2f GB", m / 1024.0);
+    }
+
+    private static long dirSize(Path p) {
+        try {
+            if (Files.isRegularFile(p)) return Files.size(p);
+            try (Stream<Path> s = Files.walk(p)) {
+                return s.filter(Files::isRegularFile).mapToLong(f -> {
+                    try { return Files.size(f); } catch (Exception e) { return 0L; }
+                }).sum();
+            }
+        } catch (Exception e) { return 0L; }
+    }
+
+    private static void deleteRecursively(Path p) throws IOException {
+        if (!Files.exists(p)) return;
+        try (Stream<Path> s = Files.walk(p)) {
+            s.sorted(java.util.Comparator.reverseOrder()).forEach(x -> {
+                try { Files.deleteIfExists(x); } catch (Exception ignored) { }
+            });
+        }
     }
 
     // ============================================================ SETTINGS tab
@@ -1914,8 +3655,128 @@ public final class LauncherGui {
         note.setAlignmentX(Component.LEFT_ALIGNMENT);
         root.add(note);
 
-        root.add(Box.createVerticalGlue());
-        return root;
+        // ---- Launcher preferences ----
+        root.add(Box.createVerticalStrut(16));
+        root.add(heading("Launcher", "How Reality Client runs your game."));
+
+        // Default RAM for new profiles
+        JPanel ramRow = row();
+        ramRow.add(muted("Default RAM (new profiles)"));
+        int gb = Math.max(1, config.defaultRamMb / 1024);
+        JSlider ramSl = new JSlider(1, 16, gb);
+        ramSl.setOpaque(false);
+        ramSl.setPreferredSize(new Dimension(180, 28));
+        JLabel ramLbl = muted(gb + " GB");
+        ramSl.addChangeListener(e -> {
+            ramLbl.setText(ramSl.getValue() + " GB");
+            if (!ramSl.getValueIsAdjusting()) { config.defaultRamMb = ramSl.getValue() * 1024; config.save(); }
+        });
+        ramRow.add(ramSl); ramRow.add(ramLbl);
+        root.add(ramRow);
+
+        // Java override
+        JPanel javaRow = row();
+        javaRow.add(muted("Java"));
+        JTextField javaField = new JTextField(config.javaPath, 24);
+        javaField.setMaximumSize(new Dimension(320, 30));
+        javaField.putClientProperty("JTextField.placeholderText", "Bundled JDK (leave empty)");
+        javaField.addFocusListener(new java.awt.event.FocusAdapter() {
+            public void focusLost(java.awt.event.FocusEvent e) {
+                config.javaPath = javaField.getText().trim(); config.save();
+                Launcher.javaOverride = config.javaPath;
+            }
+        });
+        JButton javaBrowse = smallButton("Browse…");
+        javaBrowse.addActionListener(e -> {
+            JFileChooser fc = new JFileChooser();
+            fc.setFileSelectionMode(JFileChooser.FILES_AND_DIRECTORIES);
+            fc.setDialogTitle("Pick a java executable or a JDK folder");
+            if (fc.showOpenDialog(frame) != JFileChooser.APPROVE_OPTION) return;
+            config.javaPath = fc.getSelectedFile().getAbsolutePath();
+            javaField.setText(config.javaPath); config.save();
+            Launcher.javaOverride = config.javaPath;
+        });
+        javaRow.add(javaField); javaRow.add(javaBrowse);
+        root.add(javaRow);
+        root.add(muted("Leave empty to use the JDK bundled with Reality Client."));
+
+        // Per-version Java: a different JDK for specific Minecraft versions.
+        JPanel perVerRow = row();
+        JButton perVerBtn = smallButton("Per-version Java…");
+        perVerBtn.addActionListener(e -> perVersionJavaDialog());
+        perVerRow.add(perVerBtn);
+        root.add(perVerRow);
+        root.add(muted("Point specific versions at their own JDK (e.g. old versions on JDK 21). Beaten by a profile's own Java."));
+
+        // Custom cape (Reality Client players only) — copies a PNG into every profile's config.
+        root.add(Box.createVerticalStrut(8));
+        JPanel capeRow = row();
+        capeRow.add(muted("Cape"));
+        JLabel capeStatus = muted(capeIsSet() ? "set" : "none");
+        JButton capeSet = smallButton("Set cape image…");
+        capeSet.addActionListener(e -> { setCapeImage(); capeStatus.setText(capeIsSet() ? "set" : "none"); });
+        JButton capeClear = smallButton("Remove");
+        capeClear.addActionListener(e -> { clearCapeImage(); capeStatus.setText("none"); });
+        capeRow.add(capeSet); capeRow.add(capeClear); capeRow.add(capeStatus);
+        root.add(capeRow);
+        root.add(muted("A 64×32 PNG, shown to other Reality Client players. Rejoin the server to apply."));
+
+        // Accent colour
+        root.add(Box.createVerticalStrut(8));
+        JPanel accentRow = row();
+        accentRow.add(muted("Accent colour"));
+        for (java.util.Map.Entry<String, Integer> e : ACCENTS.entrySet()) accentRow.add(accentSwatch(e.getKey(), e.getValue()));
+        root.add(accentRow);
+        root.add(muted("Restart the launcher to apply the new colour."));
+
+        // Behaviour
+        root.add(Box.createVerticalStrut(8));
+        JPanel askRow = row();
+        JCheckBox askCb = new JCheckBox("Ask which account to play as each time (you have multiple)", config.askAccountOnPlay);
+        askCb.setOpaque(false); askCb.setForeground(TEXT);
+        askCb.addActionListener(e -> { config.askAccountOnPlay = askCb.isSelected(); config.save(); });
+        askRow.add(askCb);
+        root.add(askRow);
+
+        JPanel minRow = row();
+        JCheckBox minCb = new JCheckBox("Minimise the launcher when a game starts", config.minimizeOnPlay);
+        minCb.setOpaque(false); minCb.setForeground(TEXT);
+        minCb.addActionListener(e -> { config.minimizeOnPlay = minCb.isSelected(); config.save(); });
+        minRow.add(minCb);
+        root.add(minRow);
+
+        JPanel dataRow = row();
+        dataRow.add(muted("Data folder"));
+        JButton openData = smallButton("Open run folder");
+        openData.addActionListener(e -> {
+            try { Files.createDirectories(ROOT); Desktop.getDesktop().open(ROOT.toFile()); }
+            catch (Exception ex) { info("Couldn't open folder: " + ex.getMessage()); }
+        });
+        dataRow.add(openData);
+        root.add(dataRow);
+
+        root.add(Box.createVerticalStrut(10));
+
+        JScrollPane sp = new JScrollPane(root);
+        sp.setOpaque(false);
+        sp.getViewport().setOpaque(false);
+        sp.setBorder(null);
+        sp.getVerticalScrollBar().setUnitIncrement(16);
+        sp.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        return sp;
+    }
+
+    /** A small clickable accent-colour swatch; picking one saves it (applies on restart). */
+    private JButton accentSwatch(String name, int rgb) {
+        RoundButton b = new RoundButton("", new Color(rgb));
+        b.setPreferredSize(new Dimension(34, 24));
+        b.setToolTipText(name);
+        b.addActionListener(e -> {
+            config.accentColor = String.format("%06X", rgb & 0xFFFFFF);
+            config.save();
+            info("Accent set to " + name + " — restart Reality Client to apply.");
+        });
+        return b;
     }
 
     private void chooseSkin() {
@@ -1957,16 +3818,93 @@ public final class LauncherGui {
 
     // =============================================================== shared
 
+    private static final Path VERSION_CACHE = Path.of("run", "version-cache.txt");
+
     private void loadVersions() {
+        // Instant: seed from the on-disk cache so version dropdowns populate at once (and offline).
+        try {
+            if (Files.exists(VERSION_CACHE)) {
+                List<String> cached = Files.readAllLines(VERSION_CACHE);
+                if (!cached.isEmpty()) {
+                    synchronized (onlineCache) { onlineCache.clear(); onlineCache.addAll(cached); }
+                }
+            }
+        } catch (Exception ignored) { }
+        // Background: refresh from Mojang, update the list, and rewrite the cache for next time.
         new Thread(() -> {
             try {
                 List<String> v = Launcher.onlineVersions(true); // fetch all once; filter later
                 synchronized (onlineCache) { onlineCache.clear(); onlineCache.addAll(v); }
+                try { Files.createDirectories(VERSION_CACHE.getParent()); Files.write(VERSION_CACHE, v); }
+                catch (Exception ignored) { }
                 System.out.println("version list ready (" + v.size() + " versions)");
             } catch (Exception ex) {
-                System.out.println("(offline? couldn't fetch version list: " + ex.getMessage() + ")");
+                System.out.println("(offline? using cached version list: " + ex.getMessage() + ")");
             }
         }, "load-versions").start();
+    }
+
+    private static final String VER_HDR = "──  ";   // prefix marking a non-selectable category header
+
+    private static boolean isSnapshotVer(String v) {
+        return v.contains("w") || v.contains("-pre") || v.contains("-rc")
+                || v.contains("snapshot") || v.contains("experimental");
+    }
+
+    /**
+     * Fills a version combo grouped into categories (Installed / Vanilla releases / Snapshots)
+     * with styled, non-selectable header rows. Keeps the box editable so a custom version can
+     * still be typed. Returns the first real (selectable) version, for a sensible default.
+     */
+    private String fillVersionBox(JComboBox<String> box) {
+        box.removeAllItems();
+        java.util.List<String> installed = Launcher.installedVersions().stream()
+                .sorted(LauncherGui::versionCompare).toList();
+        java.util.List<String> releases = new ArrayList<>(), snaps = new ArrayList<>();
+        synchronized (onlineCache) {
+            for (String v : onlineCache) {
+                if (installed.contains(v)) continue;
+                if (isSnapshotVer(v)) snaps.add(v); else releases.add(v);
+            }
+        }
+        releases.sort(LauncherGui::versionCompare);
+        snaps.sort(LauncherGui::versionCompare);
+        String firstReal = null;
+        if (!installed.isEmpty()) {
+            box.addItem(VER_HDR + "Installed / Custom");
+            for (String v : installed) { box.addItem(v); if (firstReal == null) firstReal = v; }
+        }
+        box.addItem(VER_HDR + "Vanilla — Releases");
+        for (String v : releases) { box.addItem(v); if (firstReal == null) firstReal = v; }
+        if (config.showSnapshots && !snaps.isEmpty()) {
+            box.addItem(VER_HDR + "Snapshots");
+            for (String v : snaps) box.addItem(v);
+        }
+        // headers render muted + bold; selecting one jumps to the next real version
+        box.setRenderer(new DefaultListCellRenderer() {
+            @Override public Component getListCellRendererComponent(JList<?> list, Object value,
+                    int index, boolean selected, boolean focus) {
+                Component c = super.getListCellRendererComponent(list, value, index, false, false);
+                String s = String.valueOf(value);
+                if (s.startsWith(VER_HDR)) {
+                    setText(s.substring(VER_HDR.length()).toUpperCase());
+                    setForeground(MUTED);
+                    setFont(getFont().deriveFont(Font.BOLD, getFont().getSize() - 1f));
+                } else if (selected) { setBackground(SEL); setForeground(TEXT); }
+                return c;
+            }
+        });
+        box.addActionListener(ev -> {
+            Object sel = box.getSelectedItem();
+            if (sel instanceof String s && s.startsWith(VER_HDR)) {
+                int i = box.getSelectedIndex();
+                for (int j = i + 1; j < box.getItemCount(); j++)
+                    if (!box.getItemAt(j).startsWith(VER_HDR)) { box.setSelectedIndex(j); return; }
+                for (int j = i - 1; j >= 0; j--)
+                    if (!box.getItemAt(j).startsWith(VER_HDR)) { box.setSelectedIndex(j); return; }
+            }
+        });
+        return firstReal != null ? firstReal : "26.2";
     }
 
     /** Installed + online versions (snapshots filtered by the setting), newest first. */
@@ -2047,14 +3985,14 @@ public final class LauncherGui {
         JLabel l = new JLabel("<html><b style='font-size:20px'>" + title
                 + "</b> &nbsp; <font color='#9AA0AA' style='font-size:13px'>" + sub + "</font></html>");
         l.setForeground(TEXT);
-        l.setFont(new Font(DISPLAY_FAMILY, Font.PLAIN, 15));
+        l.setFont(font(DISPLAY_FAMILY, Font.PLAIN, 15));
         l.setAlignmentX(Component.LEFT_ALIGNMENT);
         return l;
     }
 
     private JButton bigButton(String t) {
         RoundButton b = new RoundButton(t, ACCENT);
-        b.setFont(new Font(DISPLAY_FAMILY, Font.BOLD, 21));
+        b.setFont(font(DISPLAY_FAMILY, Font.BOLD, 21));
         b.setPreferredSize(new Dimension(190, 56));
         return b;
     }
@@ -2062,9 +4000,128 @@ public final class LauncherGui {
     private JButton smallButton(String t) {
         RoundButton b = new RoundButton(t, FIELD);
         b.setForeground(TEXT);
-        b.setFont(new Font(UI_FAMILY, Font.BOLD, 15));
+        b.setFont(font(UI_FAMILY, Font.BOLD, 15));
         b.setPreferredSize(new Dimension(b.getPreferredSize().width, 40));
         return b;
+    }
+
+    /** Manage a Java path per Minecraft version (used at launch unless a profile overrides it). */
+    private void perVersionJavaDialog() {
+        JDialog d = new JDialog(frame, "Per-version Java", true);
+        d.setLayout(new BorderLayout(0, 8));
+
+        JPanel list = new JPanel();
+        list.setLayout(new BoxLayout(list, BoxLayout.Y_AXIS));
+        JScrollPane sc = new JScrollPane(list);
+        sc.setPreferredSize(new Dimension(540, 220));
+
+        Runnable[] rebuild = new Runnable[1];
+        rebuild[0] = () -> {
+            list.removeAll();
+            if (config.javaByVersion.isEmpty()) {
+                list.add(new JLabel("  No per-version Java set — all versions use the Settings / bundled Java."));
+            } else {
+                for (java.util.Map.Entry<String, String> en : new java.util.TreeMap<>(config.javaByVersion).entrySet()) {
+                    JPanel r = new JPanel(new BorderLayout(8, 0));
+                    r.add(new JLabel("  " + en.getKey()), BorderLayout.WEST);
+                    r.add(new JLabel(en.getValue()), BorderLayout.CENTER);
+                    JButton rm = new JButton("Remove");
+                    rm.addActionListener(ev -> { config.javaByVersion.remove(en.getKey()); config.save(); rebuild[0].run(); });
+                    r.add(rm, BorderLayout.EAST);
+                    r.setMaximumSize(new Dimension(Integer.MAX_VALUE, 28));
+                    list.add(r);
+                }
+            }
+            list.revalidate();
+            list.repaint();
+        };
+        rebuild[0].run();
+
+        JPanel add = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 4));
+        JComboBox<String> verBox = new JComboBox<>();
+        verBox.setEditable(true);
+        fillVersionBox(verBox);
+        JTextField pathF = new JTextField(18);
+        pathF.putClientProperty("JTextField.placeholderText", "JDK folder or java.exe");
+        JButton browse = new JButton("Browse…");
+        browse.addActionListener(ev -> {
+            JFileChooser fc = new JFileChooser();
+            fc.setFileSelectionMode(JFileChooser.FILES_AND_DIRECTORIES);
+            fc.setDialogTitle("Pick a java executable or a JDK folder");
+            if (fc.showOpenDialog(d) == JFileChooser.APPROVE_OPTION) pathF.setText(fc.getSelectedFile().getAbsolutePath());
+        });
+        JButton set = new JButton("Set");
+        set.addActionListener(ev -> {
+            String v = String.valueOf(verBox.getSelectedItem()).trim();
+            String pth = pathF.getText().trim();
+            if (v.isEmpty() || v.startsWith(VER_HDR)) { info("Pick a Minecraft version first."); return; }
+            if (pth.isEmpty()) config.javaByVersion.remove(v);
+            else config.javaByVersion.put(v, pth);
+            config.save();
+            pathF.setText("");
+            rebuild[0].run();
+        });
+        add.add(new JLabel("Version")); add.add(verBox); add.add(pathF); add.add(browse); add.add(set);
+
+        JButton done = new JButton("Done");
+        done.addActionListener(ev -> d.dispose());
+        JPanel south = new JPanel(new BorderLayout(8, 0));
+        south.add(add, BorderLayout.CENTER);
+        south.add(done, BorderLayout.EAST);
+
+        d.add(new JLabel("  A Java path per Minecraft version (empty path = remove):"), BorderLayout.NORTH);
+        d.add(sc, BorderLayout.CENTER);
+        d.add(south, BorderLayout.SOUTH);
+        d.pack();
+        d.setLocationRelativeTo(frame);
+        d.setVisible(true);
+    }
+
+    /** Where a profile's Reality cape PNG lives (read by the Reality Tag mod). */
+    private Path capeFile(Config.Profile p) {
+        return ROOT.resolve(p.gameDir).resolve("config").resolve("reality-cape.png");
+    }
+
+    /** True if the active profile already has a cape image. */
+    private boolean capeIsSet() {
+        return Files.exists(capeFile(config.selected()));
+    }
+
+    /** Pick a PNG and install it as the cape in every profile's config folder. */
+    private void setCapeImage() {
+        JFileChooser fc = new JFileChooser();
+        fc.setDialogTitle("Pick a cape image (64×32 PNG)");
+        fc.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter("PNG image", "png"));
+        if (fc.showOpenDialog(frame) != JFileChooser.APPROVE_OPTION) return;
+        File src = fc.getSelectedFile();
+        try {
+            java.awt.image.BufferedImage img = ImageIO.read(src);
+            if (img == null) { info("That file isn't a readable image."); return; }
+            if (img.getWidth() != 64 || img.getHeight() != 32) {
+                if (!confirm("A Minecraft cape is 64×32. Yours is " + img.getWidth() + "×" + img.getHeight()
+                        + " — it may look wrong. Use it anyway?")) return;
+            }
+            int n = 0;
+            for (Config.Profile p : config.profiles) {
+                Path dest = capeFile(p);
+                Files.createDirectories(dest.getParent());
+                Files.copy(src.toPath(), dest, StandardCopyOption.REPLACE_EXISTING);
+                n++;
+            }
+            info("Cape set for " + n + " profile" + (n == 1 ? "" : "s") + ". Rejoin the server to show it.");
+        } catch (Exception ex) {
+            info("Couldn't set the cape: " + ex.getMessage());
+        }
+    }
+
+    /** Remove the cape image from every profile. */
+    private void clearCapeImage() {
+        if (!confirm("Remove your cape from all profiles?")) return;
+        int n = 0;
+        for (Config.Profile p : config.profiles) {
+            try { if (Files.deleteIfExists(capeFile(p))) n++; } catch (Exception ignored) { }
+        }
+        info("Cape removed from " + n + " profile" + (n == 1 ? "" : "s") + ". Rejoin to apply.");
     }
 
     private void info(String msg) { JOptionPane.showMessageDialog(frame, msg); }
@@ -2081,16 +4138,37 @@ public final class LauncherGui {
             @Override public void write(byte[] b, int off, int len) throws IOException {
                 console.write(b, off, len);
                 console.flush();
-                String s = new String(b, off, len, StandardCharsets.UTF_8);
-                SwingUtilities.invokeLater(() -> {
-                    if (log == null) return;
-                    log.append(s);
-                    log.setCaretPosition(log.getDocument().getLength());
-                });
+                // Buffer only — a chatty game process (Minecraft logs thousands of lines)
+                // must NOT post a Swing task per line, or it floods the UI thread and the
+                // whole launcher (switching tabs, opening profiles) locks up.
+                synchronized (logBuffer) { logBuffer.append(new String(b, off, len, StandardCharsets.UTF_8)); }
             }
         };
         PrintStream ps = new PrintStream(tee, true, StandardCharsets.UTF_8);
         System.setOut(ps);
         System.setErr(ps);
+
+        // Drain the buffer into the log pane in one batch a few times a second, on the
+        // EDT. The UI stays responsive no matter how much the game prints.
+        logFlushTimer = new javax.swing.Timer(120, e -> flushLog());
+        logFlushTimer.start();
+    }
+
+    /** Append all buffered console output at once and keep the pane bounded. Runs on the EDT. */
+    private void flushLog() {
+        if (log == null) return;
+        String chunk;
+        synchronized (logBuffer) {
+            if (logBuffer.length() == 0) return;
+            chunk = logBuffer.toString();
+            logBuffer.setLength(0);
+        }
+        log.append(chunk);
+        javax.swing.text.Document doc = log.getDocument();
+        int over = doc.getLength() - LOG_MAX_CHARS;
+        if (over > 0) {
+            try { doc.remove(0, over); } catch (javax.swing.text.BadLocationException ignored) { }
+        }
+        log.setCaretPosition(log.getDocument().getLength());
     }
 }
