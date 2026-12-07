@@ -9,6 +9,13 @@ repositories {
 dependencies {
     implementation 'com.google.code.gson:gson:2.11.0'
     implementation 'com.formdev:flatlaf:3.4.1'   // modern flat Swing look-and-feel
+    implementation 'com.twelvemonkeys.imageio:imageio-webp:3.11.0'  // decode WebP mod icons from Modrinth
+}
+
+// Copy all runtime dependency jars so they can be dropped into the installed app folder.
+tasks.register('copyLibs', Copy) {
+    from configurations.runtimeClasspath
+    into layout.buildDirectory.dir('deps')
 }
 
 application {

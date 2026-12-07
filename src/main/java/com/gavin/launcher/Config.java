@@ -21,6 +21,7 @@ public final class Config {
     public String username = "Gavin";
     public boolean showSnapshots = false;
     public String skinPath = "";          // a PNG shown as your launcher avatar
+    public boolean capeEnabled = true;    // show your custom Reality cape; off = your official Minecraft cape
     public String selectedProfile = "";    // name of the active profile
 
     // ---- launcher preferences (Settings tab) ----
@@ -28,6 +29,8 @@ public final class Config {
     public String javaPath = "";           // override java executable (folder or java(.exe)); empty = bundled JDK
     public java.util.Map<String, String> javaByVersion = new java.util.HashMap<>(); // per-MC-version Java path
     public String accentColor = "";        // theme accent hex e.g. "EF4444"; empty = default red
+    public String theme = "default";       // "default" or "pixel" (Pixel-Art font theme)
+    public String menuBackground = "";     // optional image painted behind the Home / main-menu screen
     public boolean minimizeOnPlay = false; // minimize the launcher window when a game starts
     public boolean askAccountOnPlay = true; // ask which Microsoft account to play as each time
 
@@ -83,6 +86,9 @@ public final class Config {
         public String gameDir;             // relative to run/, e.g. "profiles/Main"
         public String javaPath = "";       // optional Java override for this version (empty = default/bundled)
         public String bannerPath = "";     // optional custom banner image shown on the profile card
+        public String category = "Java";   // Java | Bedrock | Custom | Server | Modpack — Profiles-tab filter
+        public boolean pinned = false;     // shows under the "Pinned" tab
+        public long lastPlayed = 0;        // epoch millis of last launch (for "Xh ago")
 
         public Profile() { }
         public Profile(String name, String version, String loader, int ramMb) {
