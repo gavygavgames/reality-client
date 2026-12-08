@@ -189,5 +189,5 @@ Server / op tools:
 ## 7. Safety constraints (preserve)
 - Clean shareable build/installer MUST exclude `run\` (MS token, worlds, profiles). Done via `robocopy /XD run`.
 - Do NOT kill Dawn game java processes.
-- Treat Gavin's email (`gavygavgames@gmail.com`) as private — never send to external services without asking.
+- Treat Gavin's email address as private — never send it to external services without asking.
 - Auto-mode classifier blocks some PowerShell writes (e.g. `launcher.json`) — use the Edit tool for those.
