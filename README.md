@@ -4,6 +4,8 @@ A small, custom **Minecraft: Java Edition launcher** written from scratch in Jav
 
 Reality Client is a personal, non-commercial project. It launches the official game by downloading it directly from Mojang/Microsoft — it does **not** bundle, modify, or redistribute any Minecraft game files.
 
+**Website & download:** https://gavygavgames.github.io/reality-client/
+
 ![Reality Client](docs/home.png)
 
 ## What it does
@@ -50,3 +52,7 @@ The app version comes from `VERSION` in `LauncherGui.java`.
 1. Change `VERSION` in `LauncherGui.java` (for example to `2.3`) and push.
 2. On GitHub, make a new Release with the tag `v2.3` and publish it.
 3. The "Build installer on release" GitHub Action builds `RealityClient-Setup-2.3.exe` and attaches it to the release. The launcher's auto-updater picks it up from there.
+
+## Website
+
+The website lives in `docs/` (`docs/index.html`) and is hosted free on GitHub Pages from the `main` branch, `/docs` folder. The Download button always points at the newest release automatically.
