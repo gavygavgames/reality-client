@@ -216,7 +216,7 @@ Server / op tools:
 ## 8. Website (GitHub Pages)
 
 - **What**: one-page site for friends: big Download button, features, Reality Mods list, install steps.
-- **Files**: `docs/index.html` (all HTML/CSS/JS in one file, no build step) + `docs/home.png` (launcher screenshot, also used by README).
+- **Files**: `docs/index.html` (all HTML/CSS/JS in one file, no build step), `docs/home.png` (launcher screenshot, also used by README), `docs/icon.png` + `docs/favicon.png` (the real Reality Client icon: red cube with pixel R, pulled from the installer's icon. Same art as `reality-content/icon.ico`; if the icon changes, replace both).
 - **URL** (once Pages is on): https://gavygavgames.github.io/reality-client/
 - **Hosting**: GitHub Pages, "Deploy from a branch" → `main` / `/docs`. Turn on once in repo Settings → Pages. Every push to `main` that touches `docs/` republishes in about a minute.
 - **Download button**: JS asks the GitHub API for the latest release and links straight to its first `.exe` and shows the version. If that fails it falls back to the `/releases/latest` page. So **no site edit is needed for new releases**.
