@@ -14,7 +14,7 @@ Last updated: 2026-12-07. Owner: Gavin (gavygavgames). This doc hands the projec
 
 **Reality Client** — a custom Minecraft launcher + a bundle of ~20 Fabric mods for Gavin's "Reality SMP" server.
 
-- **Launcher**: Java 25 / Swing app (`LauncherGui.java`, ~5000 lines), FlatLaf look-and-feel, gson config. Dawn/Feather-style UI. Launches vanilla + Fabric, manages profiles/servers/cosmetics, has a GitHub auto-updater.
+- **Launcher**: Java 25 / Swing app (`LauncherGui.java` plus one file per screen, see section 3), FlatLaf look-and-feel, gson config. Dawn/Feather-style UI. Launches vanilla + Fabric, manages profiles/servers/cosmetics, has a GitHub auto-updater.
 - **Repo**: https://github.com/gavygavgames/reality-client (PUBLIC — release assets are public; Gavin has consented to publishing releases).
 - **Current released version: 2.2** (latest GitHub release).
 - **Target MC versions for mods**: 26.1.2, 26.2, 26.3. **Servers in the launcher are locked to 26.3 only** (client uses ViaVersion to join).
@@ -103,7 +103,26 @@ Filename: "{app}\{#MyAppExe}"; Description: "Launch Reality Client"; Flags: nowa
 
 ---
 
-## 3. Launcher feature map (LauncherGui.java)
+## 3. Launcher feature map
+
+The UI used to be one ~5,200-line `LauncherGui.java`. It is now split into one file per screen (same package, same behavior):
+
+| File | What's in it |
+|---|---|
+| `LauncherGui.java` | Window, sidebar, navigation, config, log pane, shared helpers, `VERSION` |
+| `HomeTab.java` | Home screen + big play card |
+| `GameRunner.java` | Play / Stop, crash report popup |
+| `AccountsUi.java` | Microsoft sign-in, account picker, player heads |
+| `ProfilesTab.java` / `ProfileWizard.java` | Profiles screen / new + edit profile dialogs, Reality mods install |
+| `ContentTab.java` / `ModrinthBrowser.java` | Mods, packs, shaders / Browse Modrinth window |
+| `ServersTab.java` | Hosting local servers |
+| `WorldsTab.java`, `LogsTab.java`, `WardrobeTab.java`, `SettingsTab.java` | Those screens |
+| `Versions.java` | Minecraft version list + dropdowns |
+| `Theme.java` | Colours and fonts |
+| `NavButton`, `RoundButton`, `ToggleSwitch`, `GlyphIcon`, `BackgroundPanel`, `GradientPanel`, `VList`, `WrapLayout` | Small custom Swing widgets |
+
+Screens reach shared things through `app.` (for example `app.config`, `app.info(...)`).
+
 
 - **Auth**: browser email-picker MS sign-in (auth-code + PKCE, `prompt=select_account`). Auto-skips Dawn's Feather on launch. Dawn profiles imported (shared gameDirs, not copied). Token stored in `run\`.
 - **Auto-updater** (`Updater.java`): GETs `/releases/latest`, strips leading v, numeric `isNewer(tag, VERSION)`, requires a `.exe` asset. Shows "Update to X" button → downloads + runs installer + `System.exit(0)`.
