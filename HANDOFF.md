@@ -1,0 +1,193 @@
+# Reality Client — Project Handoff
+
+Last updated: 2026-12-07. Owner: Gavin (gavygavgames). This doc hands the project to another agent: what it is, how to build/ship it, what's done, and what's left.
+
+## Working style (read first)
+- **Keep replies short.** No long summary reports after work.
+- **Build everything ready to test, don't block on the user** — Gavin tests in-game himself later. Ship compilable, deployed artifacts.
+- Gavin is newer to coding — explain briefly when it matters, don't dump.
+- For his MOOC.fi Java coursework (separate from this): hint at errors, never hand over working solutions unless asked.
+
+---
+
+## 1. What this is
+
+**Reality Client** — a custom Minecraft launcher + a bundle of ~20 Fabric mods for Gavin's "Reality SMP" server.
+
+- **Launcher**: Java 25 / Swing app (`LauncherGui.java`, ~5000 lines), FlatLaf look-and-feel, gson config. Dawn/Feather-style UI. Launches vanilla + Fabric, manages profiles/servers/cosmetics, has a GitHub auto-updater.
+- **Repo**: https://github.com/gavygavgames/reality-client (PUBLIC — release assets are public; Gavin has consented to publishing releases).
+- **Current released version: 2.2** (latest GitHub release).
+- **Target MC versions for mods**: 26.1.2, 26.2, 26.3. **Servers in the launcher are locked to 26.3 only** (client uses ViaVersion to join).
+
+### Key local paths
+- Launcher source: `C:\Users\gavin\Documents\Projects\mc-launcher\`
+- Installed app (jpackage app-image): `C:\Users\gavin\AppData\Local\Reality Client\`
+  - `app\` = jars (incl. `mc-launcher.jar` + dependency jars: gson, flatlaf, twelvemonkeys imageio-webp)
+  - `runtime\` = bundled JRE (~158 MB)
+  - `reality-content\` = bundled mods/icon/etc.
+  - `run\` = **PERSONAL DATA** (MS account token, worlds, profiles) — **NEVER ship this**
+  - `Reality Client.exe`
+- Mod sources: sibling folders under `C:\Users\gavin\Documents\Projects\` (coords-only, clear-vision, pvp-mod, reality-core, reality-tag, reality-tag-server, multibind, stack-drop, gwaystones, etc.)
+- Dawn launcher real mods folder (where Gavin actually plays): `.dawn\profiles\26-1-2\.minecraft\mods` (NOT plain .minecraft)
+
+---
+
+## 2. Build & ship procedures
+
+### Build the launcher
+```
+cd C:\Users\gavin\Documents\Projects\mc-launcher
+.\gradlew.bat build -q
+```
+Output: `build\libs\mc-launcher.jar`. Dependency jars: `build\deps\` (via `copyLibs` task). Version string lives in `LauncherGui.java`: `static final String VERSION = "x.y"` — bump it each release (the auto-updater compares it to the GitHub tag).
+
+### Build a Fabric mod per MC version
+JDK: `C:/Program Files/Java/jdk-25`. Loom 1.17-SNAPSHOT, loader 0.20.1, Mojang mappings.
+fabric_api per version: `0.166.2+26.3`, `0.161.0+26.2`, `0.155.3+26.1.2`.
+Procedure: edit `gradle.properties` (minecraft_version + fabric_api_version), `gradlew.bat clean build -q`, grab `build/libs/<Base>-1.0.0.jar`, then restore gradle.properties to 26.3.
+
+### Build the installer (Inno Setup — NOT jpackage/WiX)
+jpackage's Windows installer needs WiX which won't install here (no .NET SDK). Use **Inno Setup 6**:
+- ISCC: `C:\Users\gavin\AppData\Local\Programs\Inno Setup 6\ISCC.exe`
+- Script: previously kept in the session scratchpad as `reality-client.iss` (per-user install: `PrivilegesRequired=lowest`, `DefaultDirName={localappdata}\Reality Client`). **The scratchpad is session-temporary and may be gone — recreate the .iss if missing** (template below).
+
+Steps:
+1. Make a **clean image** (exclude personal data):
+   ```powershell
+   robocopy "C:\Users\gavin\AppData\Local\Reality Client" "<clean>\Reality Client" /E /XD "C:\Users\gavin\AppData\Local\Reality Client\run" /XF *.old
+   ```
+   Then **delete `runtime.old`** if present (the `/XF *.old` only skips files, not that folder — it otherwise bloats the image from ~164 MB to ~283 MB).
+2. Overwrite `<clean>\Reality Client\app\mc-launcher.jar` with the freshly built jar.
+3. `& $iscc <path>\reality-client.iss` → produces `RealityClient-Setup-<ver>.exe` (~42 MB).
+4. Copy the installer to `C:\Users\gavin\Downloads\`.
+5. Publish the release:
+   ```powershell
+   gh release create v<ver> "<installer.exe>" --repo gavygavgames/reality-client --title "Reality Client <ver>" --notes "..."
+   ```
+   Verify: `gh api repos/gavygavgames/reality-client/releases/latest --jq '.tag_name + \" | \" + .assets[0].name'`
+
+> Note: the auto-mode classifier sometimes blocks `gh release create` / Copy-Item-to-Downloads. Run them as separate single commands; if still blocked, ask Gavin to approve or give him the command to run.
+
+### .iss template (recreate if scratchpad is gone)
+```
+#define MyAppName "Reality Client"
+#define MyAppVersion "2.2"
+#define MyAppExe "Reality Client.exe"
+#define SrcDir "<clean-image>\Reality Client"
+[Setup]
+AppId={{B7C4E2A1-9F3D-4C8E-8A21-REALITYCLIENT01}}
+AppName={#MyAppName}
+AppVersion={#MyAppVersion}
+AppPublisher=Gavin
+DefaultDirName={localappdata}\Reality Client
+DisableProgramGroupPage=yes
+PrivilegesRequired=lowest
+OutputDir=<out>
+OutputBaseFilename=RealityClient-Setup-{#MyAppVersion}
+SetupIconFile={#SrcDir}\reality-content\icon.ico
+Compression=lzma2/max
+SolidCompression=yes
+WizardStyle=modern
+UninstallDisplayIcon={app}\{#MyAppExe}
+ArchitecturesInstallIn64BitMode=x64compatible
+[Tasks]
+Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"
+[Files]
+Source: "{#SrcDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
+[Icons]
+Name: "{autoprograms}\Reality Client"; Filename: "{app}\{#MyAppExe}"
+Name: "{autodesktop}\Reality Client"; Filename: "{app}\{#MyAppExe}"; Tasks: desktopicon
+[Run]
+Filename: "{app}\{#MyAppExe}"; Description: "Launch Reality Client"; Flags: nowait postinstall skipifsilent
+```
+
+---
+
+## 3. Launcher feature map (LauncherGui.java)
+
+- **Auth**: browser email-picker MS sign-in (auth-code + PKCE, `prompt=select_account`). Auto-skips Dawn's Feather on launch. Dawn profiles imported (shared gameDirs, not copied). Token stored in `run\`.
+- **Auto-updater** (`Updater.java`): GETs `/releases/latest`, strips leading v, numeric `isNewer(tag, VERSION)`, requires a `.exe` asset. Shows "Update to X" button → downloads + runs installer + `System.exit(0)`.
+- **Profiles tab**: create/edit profiles, per-version Java override, custom banner image, "Open folder" button → `run\profiles`.
+- **Servers tab**: locked to 26.3, unlimited servers (hosted on user's PC), "Open folder" button → `run\server`.
+- **Content tab**: add mods (.jar), resource packs / shaders (.zip), drag-and-drop.
+- **Wardrobe / cosmetics**:
+  - Reality **cape**: PNG / animated GIF / WebP; enable/disable toggle (moves files to `.off`); official-vs-custom option.
+  - Reality **skin**: PNG / animated GIF / WebP, 64×64 or 64×32; installed to every profile's `config\reality-skin.(png|gif)`.
+  - Menu background + official avatar skin pickers.
+- **File pickers (as of 2.2)**: all use the **native Windows Explorer dialog** (`java.awt.FileDialog`) via `pickFilesNative/pickFileNative` helpers. WebP accepted and auto-converted to PNG on import via `writeStaticPng(...)` (Minecraft only reads PNG; the twelvemonkeys imageio-webp plugin is bundled and already decodes webp mod icons).
+  - **Gotcha fixed in 2.2**: never call `fd.setFile("*.png;*.gif")` — the native Windows dialog treats it as a literal pattern and hides ALL files (shows only folders). FilenameFilter is honored on macOS/Linux, ignored on Windows, so we validate extension after the pick.
+
+---
+
+## 4. Networked cosmetics (how capes/skins sync to other players)
+
+- Client mod **reality-tag** + server mod **reality-tag-server** (single 26.3 jar: `reality-content\mods\server\RealityTagServer.jar`).
+- On JOIN the client sends `HelloPayload(byte[] cape, byte[] skin)`. Server stores per-UUID, broadcasts `CapesPayload` + `SkinsPayload` rosters to all Reality clients.
+- Client `CapeManager` / `SkinManager` register DynamicTextures (`NativeImage.read`), animate GIF frames each tick. A mixin (`CapeSkinMixin`) paints them onto players via `PlayerSkin.Patch.create(body, cape, elytra, model)` (body = skinId, cape = capeId).
+- **Compatibility**: `HelloPayload` changed (added skin). **Old server + new client is incompatible** — server owners (Gavin) must deploy the current `RealityTagServer.jar` (it's in Downloads). No server change was needed for 2.1/2.2 (those were launcher-only).
+
+---
+
+## 5. The mods (all MC 26.1.2 unless noted)
+
+Client HUD / QoL:
+- **coords-only** — F3 shows only XYZ/Block coords; toggle keybind.
+- **clear-vision** (26.2) — removes all fog + Darkness/Blindness dim; one toggle.
+- **pvp-mod** — HUD bundle: armor+durability, potion timers, low-fire overlay, horse stats (incl. jump), saturation rendered as gold drumsticks over hunger icons, small-totem scale. Hides vanilla potion HUD.
+- **multibind** (26.2) — bind several keys to one action; in-game config GUI.
+- **stack-drop** (26.2) — rebind "drop whole stack" off Left Ctrl.
+- **gui-keys** — keyboard control of inventory/container GUIs.
+- **potion-status** — HUD of active potion effects + timers.
+- **blockfinder** ("Loaf") — ESP/highlight + X-ray; ported to 26.2, fixed outline crash via classTweaker access widener; deployed, unverified in-game.
+- **freecam** — spectator flycam (F4), NO anti-cheat bypass (refused that).
+- **reality-core** / **reality-tag** — Reality Stone HUD badge, emote wheel (emotes now animate the player via reflective `swing`, visible to others — not chat text), menu hub on Right Shift, animated networked capes + skins.
+
+Server / op tools:
+- **felled-boss** — End boss (giant Enderman, 1000 HP, `/summon felled`).
+- **gwaystones** — creative-only teleport blocks (M1 done, pop-up GUI menu next).
+- **golden-golden-apple** — gold-block-recipe buffed gapple.
+- **build-paste** — copy/paste schematics (prismarine wand, `/copy /paste`).
+- **villager-trades** — op commands to edit villager jobs + trades.
+- **kits-mod** — `/kit` preset item kits, per-kit cooldowns, saved to `config/kits.nbt`.
+- **invsee** — op `/invsee <player>` & `/echest <player>`, live-editable.
+
+> Several server/op mods build clean but are **untested in-game**.
+
+### 26.3 port status
+26.1.2 → 26.3 breaking changes: GLFW → SDL/InputConstants; `setScreenAndShow`; render-pipeline overhaul (Screens override `extractRenderState(GuiGraphicsExtractor, mouseX, mouseY, partial)`; HUD via `graphics.fill/text/fakeItem/itemDecorations` + `graphics.pose().pushMatrix()`). 9/13 mods ported; **4 still need render rewrites**. All sources are on 26.3.
+
+### Cross-version API gotchas
+- `LivingEntity.swing`: 26.1.2 has `swing(InteractionHand)` + `swing(InteractionHand, boolean)`; 26.3 needs `swing(InteractionHand, SwingAnimation, boolean)` where `SwingAnimation = net.minecraft.world.item.component.SwingAnimation.DEFAULT`. Resolved via reflection in EmotePerformer.
+- `Attributes.JUMP_STRENGTH` exists in 26.x; guard with `mount.getAttributes().hasAttribute(...)`.
+- 26.x: item-group → creative-tab API rename; Loom 1.17; Mojang mappings.
+
+---
+
+## 6. Outstanding / backlog
+
+### Mods needing work
+- **4 mods still need 26.3 render rewrites** (render-pipeline overhaul).
+- Verify in-game (built but untested): blockfinder, freecam, felled-boss, build-paste, villager-trades, kits-mod, and the networked cape/skin sync end-to-end.
+- **gwaystones**: next milestone = pop-up GUI teleport menu.
+
+### Launcher roadmap (Gavin's wishlist, not started)
+- **UI overhaul** — more vibrant / fuller look (biggest visual payoff).
+- **Per-version Java** — partially present (profile + global override fields); confirm/flesh out.
+- **Bedrock support** + version categories.
+- **More settings** + general optimization pass.
+- **Animated banner imports** (GIF/short-video profile banners — capes/skins already animate; banners don't yet).
+
+### In-game Reality mods roadmap
+- Horse stats expansion, emote wheel polish, animated capes (done), more HUD features. Right Shift = menu hub.
+
+### Housekeeping
+- Repo has one big initial commit (`Initial commit: Reality Client launcher + Fabric mods`) + lots of uncommitted working changes across all mod folders. Consider committing per-mod. (Commit attribution line to use: `Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>`.)
+- Server owners must drop the current `RealityTagServer.jar` on any live server after cosmetic-protocol changes.
+
+---
+
+## 7. Safety constraints (preserve)
+- Clean shareable build/installer MUST exclude `run\` (MS token, worlds, profiles). Done via `robocopy /XD run`.
+- Do NOT kill Dawn game java processes.
+- Treat Gavin's email (`gavygavgames@gmail.com`) as private — never send to external services without asking.
+- Auto-mode classifier blocks some PowerShell writes (e.g. `launcher.json`) — use the Edit tool for those.

@@ -232,18 +232,38 @@ public final class Mods {
 
     /** One search result from Modrinth. */
     public static final class Result {
-        public String slug, title, description, author, categories;
+        public String slug, title, description, author, categories, iconUrl = "";
         public long downloads;
     }
 
-    /** Search Modrinth for Fabric mods matching the query. */
+    /** Total hits reported by the most recent {@link #search} call (for pagination). */
+    public static volatile int lastTotalHits = 0;
+
+    /** Simple search (page 0, no filters). */
     public static List<Result> search(String query) throws Exception {
-        String facets = "[[\"project_type:mod\"],[\"categories:fabric\"]]";
-        String url = API + "/search?limit=20&index=relevance&query=" + enc(query)
-                + "&facets=" + enc(facets);
+        return search(query, null, null, 0);
+    }
+
+    /**
+     * Search Modrinth for Fabric mods. {@code category} filters by a Modrinth category tag
+     * (e.g. "optimization", "utility", "adventure"); {@code environment} is "client" or "server";
+     * {@code offset} pages the results (20 per page). Nulls/blanks disable that filter.
+     */
+    public static List<Result> search(String query, String category, String environment, int offset) throws Exception {
+        List<String> groups = new ArrayList<>();
+        groups.add("[\"project_type:mod\"]");
+        groups.add("[\"categories:fabric\"]");
+        if (category != null && !category.isBlank())
+            groups.add("[\"categories:" + category.toLowerCase() + "\"]");
+        if ("client".equalsIgnoreCase(environment)) groups.add("[\"client_side:required\"]");
+        else if ("server".equalsIgnoreCase(environment)) groups.add("[\"server_side:required\"]");
+        String facets = "[" + String.join(",", groups) + "]";
+        String url = API + "/search?limit=20&offset=" + Math.max(0, offset)
+                + "&index=relevance&query=" + enc(query) + "&facets=" + enc(facets);
         JsonObject res = GSON.fromJson(Launcher.getString(url), JsonObject.class);
         List<Result> out = new ArrayList<>();
         if (res != null && res.has("hits")) {
+            lastTotalHits = res.has("total_hits") ? res.get("total_hits").getAsInt() : 0;
             for (JsonElement e : res.getAsJsonArray("hits")) {
                 JsonObject h = e.getAsJsonObject();
                 Result r = new Result();
@@ -252,6 +272,7 @@ public final class Mods {
                 r.description = h.has("description") ? h.get("description").getAsString() : "";
                 r.author = h.has("author") ? h.get("author").getAsString() : "";
                 r.downloads = h.has("downloads") ? h.get("downloads").getAsLong() : 0;
+                r.iconUrl = h.has("icon_url") && !h.get("icon_url").isJsonNull() ? h.get("icon_url").getAsString() : "";
                 if (h.has("categories") && h.get("categories").isJsonArray()) {
                     List<String> cats = new ArrayList<>();
                     for (JsonElement ce : h.getAsJsonArray("categories")) cats.add(ce.getAsString());
