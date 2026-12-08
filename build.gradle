@@ -22,10 +22,17 @@ application {
     mainClass = 'com.gavin.launcher.Launcher'
 }
 
+// Build with Java 25 on any computer. Gradle finds an installed JDK 25, or downloads one.
 java {
-    sourceCompatibility = JavaVersion.VERSION_25
-    targetCompatibility = JavaVersion.VERSION_25
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
 }
+
+// The app version lives in one place: VERSION in LauncherGui.java.
+def guiSource = file('src/main/java/com/gavin/launcher/LauncherGui.java')
+def versionMatch = guiSource.text =~ /static final String VERSION = "([^"]+)"/
+version = versionMatch.find() ? versionMatch.group(1) : '0.0'
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
@@ -34,4 +41,47 @@ tasks.withType(JavaCompile).configureEach {
 // so `gradlew run --args="..."` prints the game's output live
 run {
     standardInput = System.in
+}
+
+// Windows installer: `gradlew packageExe` -> build/installer/RealityClient-Setup-<version>.exe
+// Needs Windows and the WiX Toolset (jpackage uses it to make the installer).
+def jpackageLauncher = javaToolchains.launcherFor {
+    languageVersion = JavaLanguageVersion.of(25)
+}
+
+tasks.register('packageExe', Exec) {
+    group = 'distribution'
+    description = 'Builds the Windows installer .exe with jpackage.'
+    dependsOn tasks.named('installDist')
+
+    def appVersion = project.version.toString()
+    def libDir = layout.buildDirectory.dir("install/${rootProject.name}/lib")
+    def outDir = layout.buildDirectory.dir('installer')
+    def mainJar = tasks.named('jar').flatMap { it.archiveFileName }
+
+    doFirst {
+        if (!System.getProperty('os.name').toLowerCase().contains('windows')) {
+            throw new GradleException('packageExe only works on Windows (jpackage can only make an .exe there).')
+        }
+        def out = outDir.get().asFile
+        project.delete(out)
+        out.mkdirs()
+        def jpackage = jpackageLauncher.get().metadata.installationPath.file('bin/jpackage.exe').asFile
+        commandLine jpackage.absolutePath,
+            '--type', 'exe',
+            '--name', 'Reality Client',
+            '--app-version', appVersion,
+            '--input', libDir.get().asFile.absolutePath,
+            '--main-jar', mainJar.get(),
+            '--main-class', application.mainClass.get(),
+            '--dest', out.absolutePath,
+            '--win-menu',
+            '--win-shortcut',
+            '--win-per-user-install'
+    }
+    doLast {
+        def out = outDir.get().asFile
+        def built = new File(out, "Reality Client-${appVersion}.exe")
+        built.renameTo(new File(out, "RealityClient-Setup-${appVersion}.exe"))
+    }
 }

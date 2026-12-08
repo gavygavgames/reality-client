@@ -38,4 +38,15 @@ Java 25 · Gradle · Swing + FlatLaf · gson. Packaged for Windows with `jpackag
 ```bash
 ./gradlew run          # launch the GUI
 ./gradlew jar          # build the jar
+./gradlew packageExe   # Windows only: build the installer .exe (needs WiX Toolset v3)
 ```
+
+You don't need to set a Java path. Gradle uses a JDK 25 if one is installed, or downloads one automatically.
+
+The app version comes from `VERSION` in `LauncherGui.java`.
+
+## Releasing
+
+1. Change `VERSION` in `LauncherGui.java` (for example to `2.3`) and push.
+2. On GitHub, make a new Release with the tag `v2.3` and publish it.
+3. The "Build installer on release" GitHub Action builds `RealityClient-Setup-2.3.exe` and attaches it to the release. The launcher's auto-updater picks it up from there.
