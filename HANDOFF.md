@@ -1,6 +1,6 @@
 # Reality Client — Project Handoff
 
-Last updated: 2026-12-07. Owner: Gavin (gavygavgames). This doc hands the project to another agent: what it is, how to build/ship it, what's done, and what's left.
+Last updated: 2026-12-08. Owner: Gavin (gavygavgames). This doc hands the project to another agent: what it is, how to build/ship it, what's done, and what's left.
 
 ## Working style (read first)
 - **Keep replies short.** No long summary reports after work.
@@ -210,3 +210,16 @@ Server / op tools:
 - Do NOT kill Dawn game java processes.
 - Treat Gavin's email address as private — never send it to external services without asking.
 - Auto-mode classifier blocks some PowerShell writes (e.g. `launcher.json`) — use the Edit tool for those.
+
+---
+
+## 8. Website (GitHub Pages)
+
+- **What**: one-page site for friends: big Download button, features, Reality Mods list, install steps.
+- **Files**: `docs/index.html` (all HTML/CSS/JS in one file, no build step) + `docs/home.png` (launcher screenshot, also used by README).
+- **URL** (once Pages is on): https://gavygavgames.github.io/reality-client/
+- **Hosting**: GitHub Pages, "Deploy from a branch" → `main` / `/docs`. Turn on once in repo Settings → Pages. Every push to `main` that touches `docs/` republishes in about a minute.
+- **Download button**: JS asks the GitHub API for the latest release and links straight to its first `.exe` and shows the version. If that fails it falls back to the `/releases/latest` page. So **no site edit is needed for new releases**.
+- **When to edit the site**: new/removed Reality Mod (the "Reality Mods" cards), new big feature (the "What it does" cards), or the UI changes a lot (retake `docs/home.png`).
+- **Retake the screenshot headless**: compile with `javac --release 21` + gson/flatlaf jars, then run `com.gavin.launcher.Launcher` under `xvfb-run` with `RC_CARD=home RC_SHOT=<png>`. Use a fresh empty working dir so no personal data shows.
+- Repo is public: keep personal info (email, real name beyond "Gavin", local paths) off the site.
