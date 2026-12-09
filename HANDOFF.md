@@ -215,7 +215,7 @@ Server / op tools:
 
 ## 8. Website (GitHub Pages)
 
-- **What**: one-page site for friends: big Download button, features, Reality Mods list, install steps.
+- **What**: small site for friends (home page + changelog page): big Download button, features, Reality Mods list, install steps.
 - **Files**: `docs/index.html` (all HTML/CSS/JS in one file, no build step), `docs/home.png` (launcher screenshot, also used by README), `docs/icon.png` + `docs/favicon.png` (the real Reality Client icon: red cube with pixel R, pulled from the installer's icon. Same art as `reality-content/icon.ico`; if the icon changes, replace both).
 - **URL** (once Pages is on): https://gavygavgames.github.io/reality-client/
 - **Hosting**: GitHub Pages, "Deploy from a branch" → `main` / `/docs`. Turn on once in repo Settings → Pages. Every push to `main` that touches `docs/` republishes in about a minute.
@@ -224,4 +224,5 @@ Server / op tools:
 - **Retake the screenshot headless**: compile with `javac --release 21` + gson/flatlaf jars, then run `com.gavin.launcher.Launcher` under `xvfb-run` with `RC_CARD=home RC_SHOT=<png>`. Use a fresh empty working dir so no personal data shows.
 - Repo is public: keep personal info (email, real name beyond "Gavin", local paths) off the site.
 - **SEO (being found on Google)**: `<head>` has the title, meta description, canonical URL, Open Graph + Twitter tags (link previews on Discord etc.) and a JSON-LD `SoftwareApplication` block. `docs/og-image.png` (1200x630) is the link-preview picture; regenerate it from a fresh site screenshot if the hero changes a lot. `docs/robots.txt` points to `docs/sitemap.xml` (one URL; bump `<lastmod>` on big content changes). Hidden `.sr-only` text in the `<h1>`/`<h2>`s adds "Reality Client" keywords without changing the look; keep the `.grad` class on the gradient word.
+- **Changelog page**: `docs/changelog.html` ("What's new", newest version first, linked from the nav and footer of `index.html`, listed in `sitemap.xml`). Same look as the home page (CSS is copied in, no shared file). **On every release, add a new `<article class="release latest">` card at the top**, move the `latest` class and the LATEST pill off the old top card, write the changes in simple player words, add a "Server owners" note if the server jar must be updated, and bump `<lastmod>` for it in `sitemap.xml`.
 - **Google Search Console**: the owner adds the site as a "URL prefix" property for `https://gavygavgames.github.io/reality-client/`. It is verified with the HTML-file method: `docs/google04df15e10bc14601.html` must stay there forever (deleting it un-verifies the site). After verifying, submit `sitemap.xml` in Search Console → Sitemaps.
