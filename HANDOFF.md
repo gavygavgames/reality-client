@@ -1,6 +1,6 @@
 # Reality Client — Project Handoff
 
-Last updated: 2026-12-08. Owner: Gavin (gavygavgames). This doc hands the project to another agent: what it is, how to build/ship it, what's done, and what's left.
+Last updated: 2026-12-09. Owner: Gavin (gavygavgames). This doc hands the project to another agent: what it is, how to build/ship it, what's done, and what's left.
 
 ## Working style (read first)
 - **Keep replies short.** No long summary reports after work.
@@ -169,6 +169,7 @@ Server / op tools:
 - **villager-trades** — op commands to edit villager jobs + trades.
 - **kits-mod** — `/kit` preset item kits, per-kit cooldowns, saved to `config/kits.nbt`.
 - **invsee** — op `/invsee <player>` & `/echest <player>`, live-editable.
+- **all-the-orbitals** (`gavyorbitals`, 1.1.0) — every Reality SMP orbital cannon rod; `/orbitals` menu (cheats on). Per-version jars in `reality-content/mods/` (1.20.1 → 26.3). The 26.2 jar is also a built-in Reality Mod (`reality-contentmodseality`, listed in `ProfileWizard.REALITY_MODS`). **Source is NOT on this PC or in reality-mods** — only the jars (+ `Downloads/All-the-Orbitals-all-versions.zip`).
 
 > Several server/op mods build clean but are **untested in-game**.
 

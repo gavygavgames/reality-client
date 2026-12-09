@@ -35,6 +35,7 @@ final class ProfileWizard {
         put("realitytag",  "Reality Tag");
         put("stackdrop",   "Custom Stack Drop Key");
         put("kits",        "Kits (/kit commands — singleplayer & servers)");
+        put("gavyorbitals", "All the Orbitals (/orbitals — orbital cannon rods)");
     }};
     static final Path REALITY_MODS_DIR = REALITY_CONTENT.resolve("mods").resolve("reality");
 
