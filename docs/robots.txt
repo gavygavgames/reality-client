@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://gavygavgames.github.io/reality-client/sitemap.xml
