@@ -190,6 +190,11 @@ public final class LauncherGui {
         if (startCard != null && !startCard.isBlank()) showCard(startCard);
         maybeScreenshot();
         checkForUpdate();
+        // One shared copy of packs/shaders/schematics/screenshots for every profile.
+        new Thread(() -> {
+            SharedFolders.linkAll(config);
+            SwingUtilities.invokeLater(contentTab::refreshMods);
+        }, "share-folders").start();
     }
 
     /** On startup, check GitHub Releases; if a newer build exists, reveal the Update button. */

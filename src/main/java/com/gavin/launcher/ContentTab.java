@@ -85,7 +85,10 @@ final class ContentTab {
         add.addActionListener(e -> addForCategory());
         browse.addActionListener(e -> app.modrinthBrowser.browseModrinth());
         optimize.addActionListener(e -> app.profileWizard.optimizeCurrentProfile());
-        row2.add(realityBtn); row2.add(add); row2.add(browse); row2.add(optimize); row2.add(updateAll);
+        JButton folders = app.smallButton("Open folder \u25BE");
+        folders.setToolTipText("Open your mods, packs, shaders, schematics or screenshots folder");
+        folders.addActionListener(e -> showFolderMenu(folders));
+        row2.add(realityBtn); row2.add(add); row2.add(browse); row2.add(optimize); row2.add(updateAll); row2.add(folders);
 
         JPanel north = new JPanel();
         north.setOpaque(false);
@@ -234,7 +237,9 @@ final class ContentTab {
         boolean fabric = "fabric".equalsIgnoreCase(p.loader);
         contentHeading.setText("<html><b style='font-size:20px'>Content</b> &nbsp; "
                 + "<font color='#9AA0AA' style='font-size:13px'>" + p.name + " · " + p.loader
-                + (fabric ? "" : " (switch loader to Fabric for mods to load)") + "</font></html>");
+                + (fabric ? "" : " (switch loader to Fabric for mods to load)") + "</font><br>"
+                + "<font color='#9AA0AA' style='font-size:12px'>Mods are just for this profile. "
+                + "Resource packs, shaders, schematics and screenshots are shared by all your profiles.</font></html>");
         // Scan the mod jars OFF the UI thread — reading dozens of jars (fabric.mod.json + icons)
         // on the EDT froze the launcher, badly so while a game was hammering the disk.
         final int gen = ++modsScanGen;
@@ -492,6 +497,33 @@ final class ContentTab {
         if (!app.confirm("Remove " + Mods.displayName(f) + "?")) return;
         try { Files.deleteIfExists(f); } catch (Exception ex) { app.info("Couldn't remove: " + ex.getMessage()); }
         refreshMods();
+    }
+
+    /**
+     * The "Open folder" menu: one click to the folder you actually want. Shared folders
+     * (packs, shaders, schematics, screenshots) are the same for every profile.
+     */
+    void showFolderMenu(JComponent anchor) {
+        JPopupMenu menu = new JPopupMenu();
+        String[][] items = {
+                {"Mods  (this profile)", "mods"},
+                {"Resource packs  (shared)", "resourcepacks"},
+                {"Shaders  (shared)", "shaderpacks"},
+                {"Schematics  (shared, for Litematica)", "schematics"},
+                {"Screenshots  (shared)", "screenshots"},
+                {"Worlds  (this profile)", "saves"},
+                {"Mod settings / config  (this profile)", "config"},
+        };
+        for (String[] it : items) {
+            JMenuItem mi = new JMenuItem(it[0]);
+            mi.addActionListener(ev -> app.openSub(it[1]));
+            menu.add(mi);
+        }
+        menu.addSeparator();
+        JMenuItem whole = new JMenuItem("Whole profile folder");
+        whole.addActionListener(ev -> openModsFolder());
+        menu.add(whole);
+        menu.show(anchor, 0, anchor.getHeight());
     }
 
     /** Opens the active profile's whole folder (worlds, mods, config, resourcepacks). */

@@ -85,7 +85,7 @@ final class ProfilesTab {
         JButton del = app.smallButton("Delete");
         JButton use = app.smallButton("Set active");
         JButton folder = app.smallButton("Open folder");
-        folder.addActionListener(e -> app.openFolderPath(LauncherGui.ROOT.resolve(Path.of("run", "profiles"))));
+        folder.addActionListener(e -> app.openFolderPath(LauncherGui.ROOT.resolve("profiles")));
         buttons.add(edit); buttons.add(dup); buttons.add(del); buttons.add(use); buttons.add(folder);
         root.add(buttons, BorderLayout.SOUTH);
 
@@ -147,7 +147,7 @@ final class ProfilesTab {
                     try (Stream<Path> top = Files.list(from)) {
                         for (Path p : (Iterable<Path>) top::iterator) {
                             String n = p.getFileName().toString();
-                            if (skip.contains(n)) continue;
+                            if (skip.contains(n) || SharedFolders.isSharedName(n)) continue;   // shared, linked below
                             if (Files.isDirectory(p)) copyTree(p, to.resolve(n));
                             else Files.copy(p, to.resolve(n), StandardCopyOption.REPLACE_EXISTING);
                         }
@@ -156,6 +156,7 @@ final class ProfilesTab {
             } catch (Exception ex) {
                 System.out.println("  (copy issue: " + ex.getMessage() + ")");
             }
+            SharedFolders.linkProfile(dup);
             System.out.println("== Duplicate ready: " + newName + " ==");
             SwingUtilities.invokeLater(this::refreshProfiles);
         }, "dup").start();

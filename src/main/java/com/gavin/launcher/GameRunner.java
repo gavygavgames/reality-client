@@ -104,6 +104,7 @@ final class GameRunner {
                     System.out.println("== Setting up Fabric ==");
                     fabric = Fabric.install(p.version);
                 }
+                SharedFolders.linkProfile(p);   // packs/shaders/schematics/screenshots shared by all profiles
                 Path gameDir = LauncherGui.ROOT.resolve(p.gameDir);
                 final Auth.Session fs = session;
                 SwingUtilities.invokeLater(() -> {
