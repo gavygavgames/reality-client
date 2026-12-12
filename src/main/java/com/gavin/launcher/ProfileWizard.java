@@ -215,6 +215,7 @@ final class ProfileWizard {
     void provisionProfile(Config.Profile p, boolean optimized,
                                   boolean orbital, boolean boss, boolean texture) {
         new Thread(() -> {
+            SharedFolders.linkProfile(p);
             Path modsDir = LauncherGui.ROOT.resolve(p.gameDir).resolve("mods");
             Path rpDir = LauncherGui.ROOT.resolve(p.gameDir).resolve("resourcepacks");
             try { Files.createDirectories(modsDir); Files.createDirectories(rpDir); } catch (Exception ignored) { }

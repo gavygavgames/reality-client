@@ -1,6 +1,6 @@
 # Reality Client — Project Handoff
 
-Last updated: 2026-12-08. Owner: Gavin (gavygavgames). This doc hands the project to another agent: what it is, how to build/ship it, what's done, and what's left.
+Last updated: 2026-12-11. Owner: Gavin (gavygavgames). This doc hands the project to another agent: what it is, how to build/ship it, what's done, and what's left.
 
 ## Working style (read first)
 - **Keep replies short.** No long summary reports after work.
@@ -126,9 +126,15 @@ Screens reach shared things through `app.` (for example `app.config`, `app.info(
 
 - **Auth**: browser email-picker MS sign-in (auth-code + PKCE, `prompt=select_account`). Auto-skips Dawn's Feather on launch. Dawn profiles imported (shared gameDirs, not copied). Token stored in `run\`.
 - **Auto-updater** (`Updater.java`): GETs `/releases/latest`, strips leading v, numeric `isNewer(tag, VERSION)`, requires a `.exe` asset. Shows "Update to X" button → downloads + runs installer + `System.exit(0)`.
-- **Profiles tab**: create/edit profiles, per-version Java override, custom banner image, "Open folder" button → `run\profiles`.
+- **Profiles tab**: create/edit profiles, per-version Java override, custom banner image, "Open folder" button → `run\profiles` (was wrongly opening `run\run\profiles` before 2.3).
 - **Servers tab**: locked to 26.3, unlimited servers (hosted on user's PC), "Open folder" button → `run\server`.
 - **Content tab**: add mods (.jar), resource packs / shaders (.zip), drag-and-drop.
+  - "Open folder ▾" menu: Mods, Resource packs, Shaders, Schematics, Screenshots, Worlds, Config, or the whole profile folder (all for the selected profile).
+- **Shared folders** (`SharedFolders.java`, added after 2.2): `resourcepacks`, `shaderpacks`, `schematics` (Litematica) and `screenshots` live ONCE in `run\shared\<folder>`. Each profile's `run\profiles\<name>\<folder>` is a Windows directory junction (`mklink /J`, no admin needed; symlink on Mac/Linux) pointing there. Mods, config, worlds, options stay per profile.
+  - Linked for every profile at startup (background thread), before each launch, after creating a profile, and after Duplicate (which skips the shared folders when copying).
+  - First link moves the profile's existing files into the shared folder. Same name + same size = duplicate, dropped. Same name, different file = kept as `name (Profile).zip`. If anything can't move (file in use) it tries again next time; if `mklink` fails the profile keeps a normal folder.
+  - Only touches profiles whose folder is inside `run\profiles\` (never another launcher's folder).
+  - Careful: Java treats a Windows junction as a normal folder, so `Files.walk`/`deleteRecursively` on a profile folder would go INTO the shared folders. Never recursively delete a whole profile folder without skipping `SharedFolders.NAMES`.
 - **Wardrobe / cosmetics**:
   - Reality **cape**: PNG / animated GIF / WebP; enable/disable toggle (moves files to `.off`); official-vs-custom option.
   - Reality **skin**: PNG / animated GIF / WebP, 64×64 or 64×32; installed to every profile's `config\reality-skin.(png|gif)`.
