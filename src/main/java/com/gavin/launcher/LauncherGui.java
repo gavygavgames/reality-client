@@ -613,7 +613,13 @@ public final class LauncherGui {
     void openFolderPath(Path dir) {
         try {
             Files.createDirectories(dir);
-            Desktop.getDesktop().open(dir.toFile());
+            Path abs = dir.toAbsolutePath().normalize();
+            if (System.getProperty("os.name", "").toLowerCase().contains("win")) {
+                // Straight to File Explorer (Desktop.open can do nothing on some Windows setups).
+                new ProcessBuilder("explorer.exe", abs.toString()).start();
+            } else {
+                Desktop.getDesktop().open(abs.toFile());
+            }
         } catch (Exception ex) {
             info("Couldn't open that folder: " + ex.getMessage());
         }
@@ -628,13 +634,7 @@ public final class LauncherGui {
 
     /** Open one of the active profile's sub-folders in the system file manager. */
     void openSub(String sub) {
-        try {
-            Path d = gameDir().resolve(sub);
-            Files.createDirectories(d);
-            Desktop.getDesktop().open(d.toFile());
-        } catch (Exception ex) {
-            info("Couldn't open folder: " + ex.getMessage());
-        }
+        openFolderPath(gameDir().resolve(sub));
     }
 
     // -------------------------------------- shared helper: copy pack archives

@@ -85,9 +85,9 @@ final class ContentTab {
         add.addActionListener(e -> addForCategory());
         browse.addActionListener(e -> app.modrinthBrowser.browseModrinth());
         optimize.addActionListener(e -> app.profileWizard.optimizeCurrentProfile());
-        JButton folders = app.smallButton("Open folder \u25BE");
-        folders.setToolTipText("Open your mods, packs, shaders, schematics or screenshots folder");
-        folders.addActionListener(e -> showFolderMenu(folders));
+        JButton folders = app.smallButton("Open folder");
+        folders.setToolTipText("Opens File Explorer at the folder for the tab you're on");
+        folders.addActionListener(e -> openFolderForTab());
         row2.add(realityBtn); row2.add(add); row2.add(browse); row2.add(optimize); row2.add(updateAll); row2.add(folders);
 
         JPanel north = new JPanel();
@@ -343,8 +343,7 @@ final class ContentTab {
         }
         JButton gear = app.iconGhost(new GlyphIcon("settings", 16), "Open containing folder");
         gear.addActionListener(e -> {
-            try { Desktop.getDesktop().open(it.file.getParent().toFile()); }
-            catch (Exception ex) { app.info("Couldn't open folder: " + ex.getMessage()); }
+            app.openFolderPath(it.file.getParent());
         });
         east.add(gear);
         east.add(new ToggleSwitch(it.enabled, () -> toggleContent(it.file)));
@@ -500,38 +499,24 @@ final class ContentTab {
     }
 
     /**
-     * The "Open folder" menu: one click to the folder you actually want. Shared folders
-     * (packs, shaders, schematics, screenshots) are the same for every profile.
+     * "Open folder": opens File Explorer straight at the folder for the tab you're on
+     * (Mods tab -> mods, Resource Packs -> resourcepacks, Shaders -> shaderpacks,
+     * All / Disabled -> the whole profile folder).
      */
-    void showFolderMenu(JComponent anchor) {
-        JPopupMenu menu = new JPopupMenu();
-        String[][] items = {
-                {"Mods  (this profile)", "mods"},
-                {"Resource packs  (shared)", "resourcepacks"},
-                {"Shaders  (shared)", "shaderpacks"},
-                {"Schematics  (shared, for Litematica)", "schematics"},
-                {"Screenshots  (shared)", "screenshots"},
-                {"Worlds  (this profile)", "saves"},
-                {"Mod settings / config  (this profile)", "config"},
-        };
-        for (String[] it : items) {
-            JMenuItem mi = new JMenuItem(it[0]);
-            mi.addActionListener(ev -> app.openSub(it[1]));
-            menu.add(mi);
+    void openFolderForTab() {
+        switch (contentCat) {
+            case "Mods" -> app.openSub("mods");
+            case "Resource Packs" -> app.openSub("resourcepacks");
+            case "Shaders" -> app.openSub("shaderpacks");
+            default -> openModsFolder();
         }
-        menu.addSeparator();
-        JMenuItem whole = new JMenuItem("Whole profile folder");
-        whole.addActionListener(ev -> openModsFolder());
-        menu.add(whole);
-        menu.show(anchor, 0, anchor.getHeight());
     }
 
     /** Opens the active profile's whole folder (worlds, mods, config, resourcepacks). */
     void openModsFolder() {
         try {
             Path dir = LauncherGui.ROOT.resolve(app.config.selected().gameDir);
-            Files.createDirectories(dir);
-            Desktop.getDesktop().open(dir.toFile());
+            app.openFolderPath(dir);
         } catch (Exception ex) {
             app.info("Couldn't open folder: " + ex.getMessage());
         }

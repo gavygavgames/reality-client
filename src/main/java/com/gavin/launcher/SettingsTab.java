@@ -182,8 +182,7 @@ final class SettingsTab {
         dataRow.add(app.muted("Data folder"));
         JButton openData = app.smallButton("Open run folder");
         openData.addActionListener(e -> {
-            try { Files.createDirectories(LauncherGui.ROOT); Desktop.getDesktop().open(LauncherGui.ROOT.toFile()); }
-            catch (Exception ex) { app.info("Couldn't open folder: " + ex.getMessage()); }
+            app.openFolderPath(LauncherGui.ROOT);
         });
         dataRow.add(openData);
         root.add(dataRow);
