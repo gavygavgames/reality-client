@@ -227,13 +227,7 @@ final class ServersTab {
 
     /** Open a server's folder (server.properties, world, mods) in the system file manager. */
     void openServerFolder(Config.Server s) {
-        try {
-            Path d = serverDir(s);
-            Files.createDirectories(d);
-            Desktop.getDesktop().open(d.toFile());
-        } catch (Exception ex) {
-            app.info("Couldn't open the server folder: " + ex.getMessage());
-        }
+        app.openFolderPath(serverDir(s));
     }
 
     JTextArea logFor(String serverName) {

@@ -180,6 +180,6 @@ final class GameRunner {
         Object[] opts = {"Open crash folder", "Close"};
         int r = JOptionPane.showOptionDialog(app.frame, sp, "Minecraft crashed — " + file.getFileName(),
                 JOptionPane.DEFAULT_OPTION, JOptionPane.ERROR_MESSAGE, null, opts, "Close");
-        if (r == 0) { try { Desktop.getDesktop().open(file.getParent().toFile()); } catch (Exception ignored) { } }
+        if (r == 0) { app.openFolderPath(file.getParent()); }
     }
 }

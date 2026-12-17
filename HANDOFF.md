@@ -1,6 +1,6 @@
 # Reality Client — Project Handoff
 
-Last updated: 2026-12-11. Owner: Gavin (gavygavgames). This doc hands the project to another agent: what it is, how to build/ship it, what's done, and what's left.
+Last updated: 2026-12-17. Owner: Gavin (gavygavgames). This doc hands the project to another agent: what it is, how to build/ship it, what's done, and what's left.
 
 ## Working style (read first)
 - **Keep replies short.** No long summary reports after work.
@@ -129,7 +129,8 @@ Screens reach shared things through `app.` (for example `app.config`, `app.info(
 - **Profiles tab**: create/edit profiles, per-version Java override, custom banner image, "Open folder" button → `run\profiles` (was wrongly opening `run\run\profiles` before 2.3).
 - **Servers tab**: locked to 26.3, unlimited servers (hosted on user's PC), "Open folder" button → `run\server`.
 - **Content tab**: add mods (.jar), resource packs / shaders (.zip), drag-and-drop.
-  - "Open folder ▾" menu: Mods, Resource packs, Shaders, Schematics, Screenshots, Worlds, Config, or the whole profile folder (all for the selected profile).
+  - "Open folder" button opens File Explorer right at the folder for the tab you're on (Mods tab -> mods, Resource Packs -> resourcepacks, Shaders -> shaderpacks, All/Disabled -> whole profile folder). No menu (user asked for it to just open Explorer).
+- **Opening folders**: every "Open folder" / "Open" button goes through `LauncherGui.openFolderPath(path)`, which creates the folder and on Windows runs `explorer.exe <path>` (Desktop.open elsewhere). Use that helper for any new folder button.
 - **Shared folders** (`SharedFolders.java`, added after 2.2): `resourcepacks`, `shaderpacks`, `schematics` (Litematica) and `screenshots` live ONCE in `run\shared\<folder>`. Each profile's `run\profiles\<name>\<folder>` is a Windows directory junction (`mklink /J`, no admin needed; symlink on Mac/Linux) pointing there. Mods, config, worlds, options stay per profile.
   - Linked for every profile at startup (background thread), before each launch, after creating a profile, and after Duplicate (which skips the shared folders when copying).
   - First link moves the profile's existing files into the shared folder. Same name + same size = duplicate, dropped. Same name, different file = kept as `name (Profile).zip`. If anything can't move (file in use) it tries again next time; if `mklink` fails the profile keeps a normal folder.

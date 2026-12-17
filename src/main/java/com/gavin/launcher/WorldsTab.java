@@ -129,8 +129,7 @@ final class WorldsTab {
 
         JButton open = app.smallButton("Open");
         open.addActionListener(e -> {
-            try { Desktop.getDesktop().open(world.toFile()); }
-            catch (Exception ex) { app.info("Couldn't open folder: " + ex.getMessage()); }
+            app.openFolderPath(world);
         });
         JButton delete = app.smallButton("Delete");
         delete.addActionListener(e -> {
