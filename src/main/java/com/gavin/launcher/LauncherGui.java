@@ -49,7 +49,7 @@ public final class LauncherGui {
     static final String DEFAULT_CLIENT_ID = "44b9663a-ccbc-48b4-8957-19ebb919a0aa";
 
     /** This build's version (keep in step with the installer --app-version). */
-    static final String VERSION = "2.2";
+    static final String VERSION = "2.3";
     /** GitHub "owner/repo" to auto-update from. Empty = auto-update off until set. */
     static final String UPDATE_REPO = "gavygavgames/reality-client";
     String clientId() {

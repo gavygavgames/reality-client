@@ -16,7 +16,7 @@ Last updated: 2026-12-18. Owner: Gavin (gavygavgames). This doc hands the projec
 
 - **Launcher**: Java 25 / Swing app (`LauncherGui.java` plus one file per screen, see section 3), FlatLaf look-and-feel, gson config. Dawn/Feather-style UI. Launches vanilla + Fabric, manages profiles/servers/cosmetics, has a GitHub auto-updater.
 - **Repo**: https://github.com/gavygavgames/reality-client (PUBLIC — release assets are public; Gavin has consented to publishing releases).
-- **Current released version: 2.2** (latest GitHub release).
+- **Current released version: 2.2** (latest GitHub release). Code on main is 2.3 (shared folders, Open folder fixes), built and installed locally on 2026-12-18, not yet released on GitHub.
 - **Target MC versions for mods**: 26.1.2, 26.2, 26.3. **Servers in the launcher are locked to 26.3 only** (client uses ViaVersion to join).
 
 ### Key local paths
