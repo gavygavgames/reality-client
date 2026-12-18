@@ -49,7 +49,49 @@ final class SharedFolders {
 
     /** Links every profile (runs once at startup, in the background). */
     static void linkAll(Config config) {
+        fixNestedRun();
         for (Config.Profile p : List.copyOf(config.profiles)) linkProfile(p);
+    }
+
+    /**
+     * Old versions (2.2 and older) had a bug that put hosted servers in {@code run/run/server/<name>}
+     * and made an empty {@code run/run/profiles}. Move those servers to {@code run/server/<name>}
+     * and remove the empty leftover {@code run/run} folder.
+     */
+    static void fixNestedRun() {
+        Path nested = LauncherGui.ROOT.resolve("run");
+        if (!Files.isDirectory(nested, LinkOption.NOFOLLOW_LINKS)) return;
+        try {
+            Path oldServers = nested.resolve("server");
+            if (Files.isDirectory(oldServers)) {
+                Path newServers = LauncherGui.ROOT.resolve("server");
+                Files.createDirectories(newServers);
+                List<Path> kids;
+                try (Stream<Path> s = Files.list(oldServers)) { kids = s.toList(); }
+                for (Path k : kids) {
+                    Path dest = newServers.resolve(k.getFileName().toString());
+                    if (Files.exists(dest)) { System.out.println("  (server folder " + dest.getFileName() + " already exists; left the old one in run/run/server)"); continue; }
+                    Files.move(k, dest);
+                    System.out.println("  moved server folder " + k.getFileName() + " to run/server");
+                }
+            }
+            deleteIfEmptyTree(nested);
+        } catch (Exception ex) {
+            System.out.println("  (couldn't tidy run/run: " + ex.getMessage() + ")");
+        }
+    }
+
+    /** Deletes a folder only if it (and every folder inside it) holds no files. */
+    private static boolean deleteIfEmptyTree(Path dir) throws IOException {
+        List<Path> kids;
+        try (Stream<Path> s = Files.list(dir)) { kids = s.toList(); }
+        boolean empty = true;
+        for (Path k : kids) {
+            if (Files.isDirectory(k, LinkOption.NOFOLLOW_LINKS)) { if (!deleteIfEmptyTree(k)) empty = false; }
+            else empty = false;
+        }
+        if (empty) Files.delete(dir);
+        return empty;
     }
 
     /** True if {@code dir} already points at the shared folder. */

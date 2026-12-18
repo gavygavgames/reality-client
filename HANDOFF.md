@@ -1,6 +1,6 @@
 # Reality Client — Project Handoff
 
-Last updated: 2026-12-17. Owner: Gavin (gavygavgames). This doc hands the project to another agent: what it is, how to build/ship it, what's done, and what's left.
+Last updated: 2026-12-18. Owner: Gavin (gavygavgames). This doc hands the project to another agent: what it is, how to build/ship it, what's done, and what's left.
 
 ## Working style (read first)
 - **Keep replies short.** No long summary reports after work.
@@ -127,7 +127,8 @@ Screens reach shared things through `app.` (for example `app.config`, `app.info(
 - **Auth**: browser email-picker MS sign-in (auth-code + PKCE, `prompt=select_account`). Auto-skips Dawn's Feather on launch. Dawn profiles imported (shared gameDirs, not copied). Token stored in `run\`.
 - **Auto-updater** (`Updater.java`): GETs `/releases/latest`, strips leading v, numeric `isNewer(tag, VERSION)`, requires a `.exe` asset. Shows "Update to X" button → downloads + runs installer + `System.exit(0)`.
 - **Profiles tab**: create/edit profiles, per-version Java override, custom banner image, "Open folder" button → `run\profiles` (was wrongly opening `run\run\profiles` before 2.3).
-- **Servers tab**: locked to 26.3, unlimited servers (hosted on user's PC), "Open folder" button → `run\server`.
+- **Servers tab**: locked to 26.3, unlimited servers (hosted on user's PC), "Open folder" button → `run\server`. Each server's folder is `run\server\<name>`.
+  - Bug in 2.2 and older: Profiles + Servers "Open folder" and `serverDir()` used `ROOT.resolve("run/...")` = `run\run\...`, so the buttons opened an empty folder and servers were saved in `run\run\server\<name>`. Fixed; on startup `SharedFolders.fixNestedRun()` moves old `run\run\server\*` to `run\server\` and deletes `run\run` only if no files are left. `ROOT` is already `run` — never put "run" in a path passed to `ROOT.resolve`.
 - **Content tab**: add mods (.jar), resource packs / shaders (.zip), drag-and-drop.
   - "Open folder" button opens File Explorer right at the folder for the tab you're on (Mods tab -> mods, Resource Packs -> resourcepacks, Shaders -> shaderpacks, All/Disabled -> whole profile folder). No menu (user asked for it to just open Explorer).
 - **Opening folders**: every "Open folder" / "Open" button goes through `LauncherGui.openFolderPath(path)`, which creates the folder and on Windows runs `explorer.exe <path>` (Desktop.open elsewhere). Use that helper for any new folder button.
