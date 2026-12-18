@@ -85,7 +85,14 @@ final class ProfilesTab {
         JButton del = app.smallButton("Delete");
         JButton use = app.smallButton("Set active");
         JButton folder = app.smallButton("Open folder");
-        folder.addActionListener(e -> app.openFolderPath(LauncherGui.ROOT.resolve("profiles")));
+        folder.setToolTipText("Opens the highlighted profile's own folder (mods, worlds, packs)");
+        folder.addActionListener(e -> {
+            // Open the highlighted profile's own game folder. (Dawn-based profiles live in Dawn's
+            // folder, so the shared run\profiles folder doesn't even contain them.)
+            Config.Profile p = (app.selProfile >= 0 && app.selProfile < app.config.profiles.size())
+                    ? app.config.profiles.get(app.selProfile) : app.config.selected();
+            app.openFolderPath(LauncherGui.ROOT.resolve(p.gameDir));
+        });
         buttons.add(edit); buttons.add(dup); buttons.add(del); buttons.add(use); buttons.add(folder);
         root.add(buttons, BorderLayout.SOUTH);
 

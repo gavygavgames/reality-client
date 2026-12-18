@@ -126,7 +126,7 @@ Screens reach shared things through `app.` (for example `app.config`, `app.info(
 
 - **Auth**: browser email-picker MS sign-in (auth-code + PKCE, `prompt=select_account`). Auto-skips Dawn's Feather on launch. Dawn profiles imported (shared gameDirs, not copied). Token stored in `run\`.
 - **Auto-updater** (`Updater.java`): GETs `/releases/latest`, strips leading v, numeric `isNewer(tag, VERSION)`, requires a `.exe` asset. Shows "Update to X" button → downloads + runs installer + `System.exit(0)`.
-- **Profiles tab**: create/edit profiles, per-version Java override, custom banner image, "Open folder" button → `run\profiles` (was wrongly opening `run\run\profiles` before 2.3).
+- **Profiles tab**: create/edit profiles, per-version Java override, custom banner image, "Open folder" button → the highlighted profile's own game folder (Dawn-based profiles point into `%APPDATA%\.dawn\profiles\...`, so they are not under `run\profiles`). Before 2.3 it opened an empty `run\run\profiles`.
 - **Servers tab**: locked to 26.3, unlimited servers (hosted on user's PC), "Open folder" button → `run\server`. Each server's folder is `run\server\<name>`.
   - Bug in 2.2 and older: Profiles + Servers "Open folder" and `serverDir()` used `ROOT.resolve("run/...")` = `run\run\...`, so the buttons opened an empty folder and servers were saved in `run\run\server\<name>`. Fixed; on startup `SharedFolders.fixNestedRun()` moves old `run\run\server\*` to `run\server\` and deletes `run\run` only if no files are left. `ROOT` is already `run` — never put "run" in a path passed to `ROOT.resolve`.
 - **Content tab**: add mods (.jar), resource packs / shaders (.zip), drag-and-drop.
