@@ -50,7 +50,7 @@ final class ServersTab {
         create.setFont(font(DISPLAY_FAMILY, Font.BOLD, 14));
         create.addActionListener(e -> createServerDialog());
         JButton serversFolder = app.smallButton("Open folder");
-        serversFolder.addActionListener(e -> app.openFolderPath(LauncherGui.ROOT.resolve(Path.of("run", "server"))));
+        serversFolder.addActionListener(e -> app.openFolderPath(LauncherGui.ROOT.resolve("server")));
         JPanel cr = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         cr.setOpaque(false); cr.add(serversFolder); cr.add(create);
         north.add(cr, BorderLayout.EAST);
@@ -222,7 +222,7 @@ final class ServersTab {
 
     Path serverDir(Config.Server s) {
         String safe = s.name.replaceAll("[^a-zA-Z0-9-_ ]", "_").trim();
-        return LauncherGui.ROOT.resolve(Path.of("run", "server", safe.isEmpty() ? "server" : safe));
+        return LauncherGui.ROOT.resolve("server").resolve(safe.isEmpty() ? "server" : safe);
     }
 
     /** Open a server's folder (server.properties, world, mods) in the system file manager. */

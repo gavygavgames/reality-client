@@ -49,7 +49,106 @@ final class SharedFolders {
 
     /** Links every profile (runs once at startup, in the background). */
     static void linkAll(Config config) {
+        fixNestedRun();
+        linkProfileShortcuts(config);
         for (Config.Profile p : List.copyOf(config.profiles)) linkProfile(p);
+    }
+
+    /**
+     * Old versions (2.2 and older) had a bug that put hosted servers in {@code run/run/server/<name>}
+     * and made an empty {@code run/run/profiles}. Move those servers to {@code run/server/<name>}
+     * and remove the empty leftover {@code run/run} folder.
+     */
+    static void fixNestedRun() {
+        Path nested = LauncherGui.ROOT.resolve("run");
+        if (!Files.isDirectory(nested, LinkOption.NOFOLLOW_LINKS)) return;
+        try {
+            Path oldServers = nested.resolve("server");
+            if (Files.isDirectory(oldServers)) {
+                Path newServers = LauncherGui.ROOT.resolve("server");
+                Files.createDirectories(newServers);
+                List<Path> kids;
+                try (Stream<Path> s = Files.list(oldServers)) { kids = s.toList(); }
+                for (Path k : kids) {
+                    Path dest = newServers.resolve(k.getFileName().toString());
+                    if (Files.exists(dest)) { System.out.println("  (server folder " + dest.getFileName() + " already exists; left the old one in run/run/server)"); continue; }
+                    Files.move(k, dest);
+                    System.out.println("  moved server folder " + k.getFileName() + " to run/server");
+                }
+            }
+            deleteIfEmptyTree(nested);
+        } catch (Exception ex) {
+            System.out.println("  (couldn't tidy run/run: " + ex.getMessage() + ")");
+        }
+    }
+
+    /** Deletes a folder only if it (and every folder inside it) holds no files. */
+    private static boolean deleteIfEmptyTree(Path dir) throws IOException {
+        List<Path> kids;
+        try (Stream<Path> s = Files.list(dir)) { kids = s.toList(); }
+        boolean empty = true;
+        for (Path k : kids) {
+            if (Files.isDirectory(k, LinkOption.NOFOLLOW_LINKS)) { if (!deleteIfEmptyTree(k)) empty = false; }
+            else empty = false;
+        }
+        if (empty) Files.delete(dir);
+        return empty;
+    }
+
+    /**
+     * Makes {@code run/profiles} list EVERY profile: a profile whose folder is somewhere else
+     * (e.g. imported from Dawn) gets a link {@code run/profiles/<name>} pointing at its real folder.
+     * Old links whose profile is gone are removed (only the link, never the files).
+     */
+    static synchronized void linkProfileShortcuts(Config config) {
+        Path profilesRoot = LauncherGui.ROOT.resolve("profiles").toAbsolutePath().normalize();
+        try { Files.createDirectories(profilesRoot); } catch (IOException e) { return; }
+        java.util.Set<String> wanted = new java.util.HashSet<>();
+        for (Config.Profile p : List.copyOf(config.profiles)) {
+            if (p.gameDir == null || p.gameDir.isBlank()) continue;
+            Path real = LauncherGui.ROOT.resolve(p.gameDir).toAbsolutePath().normalize();
+            if (real.startsWith(profilesRoot)) continue;               // already lives in run/profiles
+            if (!Files.isDirectory(real)) continue;
+            String linkName = safe(p.name);
+            wanted.add(linkName);
+            Path link = profilesRoot.resolve(linkName);
+            if (isLinked(link, real)) continue;
+            if (Files.exists(link, LinkOption.NOFOLLOW_LINKS)) {
+                if (!isLink(link)) { System.out.println("  (run/profiles/" + linkName + " is a real folder; no shortcut made)"); continue; }
+                try { removeLink(link); } catch (Exception ex) { continue; }   // points somewhere old
+            }
+            if (!makeLink(link, real)) System.out.println("  (couldn't make a shortcut for profile " + p.name + ")");
+        }
+        // remove links for profiles that no longer exist (links only)
+        try (Stream<Path> s = Files.list(profilesRoot)) {
+            for (Path k : s.toList()) {
+                String n = k.getFileName().toString();
+                if (wanted.contains(n) || !isLink(k)) continue;
+                boolean isProfileDir = false;
+                for (Config.Profile p : config.profiles)
+                    if (p.gameDir != null && LauncherGui.ROOT.resolve(p.gameDir).toAbsolutePath().normalize().equals(k.toAbsolutePath().normalize())) isProfileDir = true;
+                if (!isProfileDir) try { removeLink(k); } catch (Exception ignored) { }
+            }
+        } catch (IOException ignored) { }
+    }
+
+    /** True if {@code p} is a link/junction (its real location is somewhere else). */
+    static boolean isLink(Path p) {
+        try {
+            if (Files.isSymbolicLink(p)) return true;
+            if (!Files.exists(p)) return false;
+            Path abs = p.toAbsolutePath().normalize();
+            Path parentReal = abs.getParent().toRealPath();
+            return !p.toRealPath().equals(parentReal.resolve(abs.getFileName().toString()));
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    /** Removes just the link itself, never the files it points at. */
+    private static void removeLink(Path link) throws IOException {
+        if (!isLink(link)) throw new IOException("not a link: " + link);
+        Files.delete(link);   // deletes a symlink / junction entry only (Windows RemoveDirectory on a junction)
     }
 
     /** True if {@code dir} already points at the shared folder. */

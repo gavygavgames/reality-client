@@ -85,7 +85,8 @@ final class ProfilesTab {
         JButton del = app.smallButton("Delete");
         JButton use = app.smallButton("Set active");
         JButton folder = app.smallButton("Open folder");
-        folder.addActionListener(e -> app.openFolderPath(LauncherGui.ROOT.resolve("profiles")));
+        folder.setToolTipText("Opens a folder with ALL your profiles in it (Dawn ones too)");
+        folder.addActionListener(e -> openAllProfilesFolder());
         buttons.add(edit); buttons.add(dup); buttons.add(del); buttons.add(use); buttons.add(folder);
         root.add(buttons, BorderLayout.SOUTH);
 
@@ -190,6 +191,27 @@ final class ProfilesTab {
     }
 
     /** A Dawn-style profile row: tile, name, "Fabric 26.3 · 4 GB", Launch/Stop + gear; green glow when running. */
+    /** Folder icon on a profile card: opens THAT profile's real game folder (mods, saves, packs...). */
+    JButton folderButton(Config.Profile p, int w) {
+        RoundButton b = new RoundButton("", FIELD);
+        b.setForeground(TEXT);
+        b.setIcon(new GlyphIcon("folder", 16));
+        b.setPreferredSize(new Dimension(w, 38));
+        b.setToolTipText("Open this profile's folder (mods, worlds, packs)");
+        b.addActionListener(e -> app.openFolderPath(LauncherGui.ROOT.resolve(p.gameDir)));
+        return b;
+    }
+
+    /**
+     * Opens run\profiles after making sure EVERY profile shows up in it. Profiles imported from
+     * Dawn live in Dawn's folder, so they get a link (junction) here named after the profile.
+     */
+    void openAllProfilesFolder() {
+        Path dir = LauncherGui.ROOT.resolve("profiles");
+        SharedFolders.linkProfileShortcuts(app.config);
+        app.openFolderPath(dir);
+    }
+
     JComponent profileCard(Config.Profile p, int index, boolean onHome) {
         boolean active = p.name.equals(app.config.selectedProfile);
         boolean sel = index == app.selProfile;
@@ -299,6 +321,7 @@ final class ProfilesTab {
         gear.setPreferredSize(new Dimension(46, 38));
         gear.setToolTipText("Profile settings");
         gear.addActionListener(e -> { if (app.profileWizard.editProfileDialog(p)) refreshProfiles(); });
+        east.add(folderButton(p, 46));
         east.add(gear);
         cardP.add(east, BorderLayout.EAST);
 
@@ -418,7 +441,11 @@ final class ProfilesTab {
         gear.setPreferredSize(new Dimension(42, 38));
         gear.setToolTipText("Profile settings");
         gear.addActionListener(e -> { if (app.profileWizard.editProfileDialog(p)) refreshProfiles(); });
-        actions.add(gear, BorderLayout.EAST);
+        JPanel side = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+        side.setOpaque(false);
+        side.add(folderButton(p, 42));
+        side.add(gear);
+        actions.add(side, BorderLayout.EAST);
         body.add(actions);
         body.add(Box.createVerticalStrut(6));
 
