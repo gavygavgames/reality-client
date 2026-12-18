@@ -141,6 +141,7 @@ Screens reach shared things through `app.` (for example `app.config`, `app.info(
   - Reality **cape**: PNG / animated GIF / WebP; enable/disable toggle (moves files to `.off`); official-vs-custom option.
   - Reality **skin**: PNG / animated GIF / WebP, 64×64 or 64×32; installed to every profile's `config\reality-skin.(png|gif)`.
   - Menu background + official avatar skin pickers.
+  - **Official capes**: lists the Mojang capes the signed-in account owns (`Auth.listCapes`) and equips one account-wide (`Auth.setActiveCape`, PUT `/minecraft/profile/capes/active`).
 - **File pickers (as of 2.2)**: all use the **native Windows Explorer dialog** (`java.awt.FileDialog`) via `pickFilesNative/pickFileNative` helpers. WebP accepted and auto-converted to PNG on import via `writeStaticPng(...)` (Minecraft only reads PNG; the twelvemonkeys imageio-webp plugin is bundled and already decodes webp mod icons).
   - **Gotcha fixed in 2.2**: never call `fd.setFile("*.png;*.gif")` — the native Windows dialog treats it as a literal pattern and hides ALL files (shows only folders). FilenameFilter is honored on macOS/Linux, ignored on Windows, so we validate extension after the pick.
 
