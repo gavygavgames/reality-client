@@ -74,7 +74,7 @@ public final class LauncherGui {
 
     // multi-instance: which accounts/profiles are currently in-game
     final java.util.Set<String> accountsInUse = new java.util.HashSet<>();
-    final java.util.Set<String> profilesRunning = new java.util.HashSet<>();
+    final java.util.Set<String> profilesRunning = java.util.concurrent.ConcurrentHashMap.newKeySet();
     /** Live launch threads by profile name, so Stop can cancel a launch still downloading. */
     final java.util.Map<String, Thread> launchThreads = new java.util.concurrent.ConcurrentHashMap<>();
     /** Cache of loaded profile banner images, keyed by file path (so paint isn't reloading from disk). */
@@ -147,7 +147,10 @@ public final class LauncherGui {
         setupTheme();
         frame = new JFrame("Reality Client");
         frame.setIconImage(brandImage());
-        frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+        frame.setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
+        frame.addWindowListener(new java.awt.event.WindowAdapter() {
+            @Override public void windowClosing(java.awt.event.WindowEvent e) { if (okToClose()) closeEverything(() -> { }); }
+        });
         // Bigger default window (clamped to the screen so it still fits small laptops).
         java.awt.Dimension scr = java.awt.Toolkit.getDefaultToolkit().getScreenSize();
         frame.setSize(Math.min(1180, scr.width - 80), Math.min(760, scr.height - 80));
@@ -213,6 +216,47 @@ public final class LauncherGui {
         }, "update-check").start();
     }
 
+    interface LastStep { void run() throws Exception; }
+
+    /** Closes games and servers so their worlds save, runs the last step, then quits the launcher. */
+    void closeEverything(LastStep last) {
+        JDialog wait = new JDialog(frame, "Reality Client", false);
+        wait.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
+        JLabel text = new JLabel("Saving and closing your games and servers…");
+        text.setBorder(new EmptyBorder(24, 28, 24, 28));
+        wait.add(text);
+        wait.pack();
+        wait.setLocationRelativeTo(frame);
+        if (!profilesRunning.isEmpty() || !serversTab.busyServers().isEmpty()) wait.setVisible(true);
+        frame.setEnabled(false);
+        new Thread(() -> {
+            launchThreads.forEach((name, t) -> { if (!Launcher.isRunning(name)) t.interrupt(); });   // still downloading
+            Thread servers = Thread.ofVirtual().start(ServerHost::stopAll);
+            Launcher.stopAll();
+            try { servers.join(); } catch (InterruptedException ignored) { }
+            try {
+                last.run();
+                System.exit(0);
+            } catch (Exception ex) {
+                SwingUtilities.invokeLater(() -> { wait.dispose(); frame.setEnabled(true); info("Update failed: " + ex.getMessage()); });
+            }
+        }, "close-everything").start();
+    }
+
+    /** Closing the launcher closes every game and server it started, so ask first if there are any. */
+    boolean okToClose() {
+        List<String> open = new ArrayList<>(profilesRunning);
+        for (String s : serversTab.busyServers()) open.add("Server: " + s);
+        if (open.isEmpty()) return true;
+        Object[] options = {"Close everything", "Cancel"};
+        JOptionPane pane = new JOptionPane("Do you really want to close Reality Client?\n"
+                + "It will close all your running instances:\n\n• " + String.join("\n• ", open)
+                + "\n\nWorlds are saved first, which can take a moment.",
+                JOptionPane.WARNING_MESSAGE, JOptionPane.DEFAULT_OPTION, null, options, options[1]);
+        showTop(pane, "Close Reality Client?");
+        return options[0].equals(pane.getValue());
+    }
+
     /** Download the update's installer and run it, then quit so it can replace the app. */
     void doUpdate(Updater.Update u) {
         if (!confirm("Update Reality Client to " + u.version() + " now?")) return;
@@ -220,8 +264,10 @@ public final class LauncherGui {
         new Thread(() -> {
             try {
                 Path exe = Updater.downloadInstaller(u.exeUrl());
-                new ProcessBuilder(exe.toAbsolutePath().toString()).start();
-                SwingUtilities.invokeLater(() -> System.exit(0));
+                SwingUtilities.invokeLater(() -> {
+                    if (!okToClose()) return;
+                    closeEverything(() -> new ProcessBuilder(exe.toAbsolutePath().toString()).start());
+                });
             } catch (Exception ex) {
                 SwingUtilities.invokeLater(() -> info("Update failed: " + ex.getMessage()));
             }
@@ -712,9 +758,11 @@ public final class LauncherGui {
     static void deleteRecursively(Path p) throws IOException {
         if (!Files.exists(p)) return;
         try (Stream<Path> s = Files.walk(p)) {
-            s.sorted(java.util.Comparator.reverseOrder()).forEach(x -> {
-                try { Files.deleteIfExists(x); } catch (Exception ignored) { }
-            });
+            IOException failed = null;
+            for (Path x : s.sorted(java.util.Comparator.reverseOrder()).toList()) {
+                try { Files.deleteIfExists(x); } catch (IOException e) { if (failed == null) failed = e; }
+            }
+            if (failed != null) throw new IOException("a file is in use. Close Minecraft and try again", failed);
         }
     }
 

@@ -88,17 +88,22 @@ final class GameRunner {
                 Auth.Session session;
                 try {
                     System.out.println("== Signing in as " + acct.name + " ==");
-                    session = Auth.refresh(app.clientId(), acct.refreshToken, m -> System.out.println("  " + m));
+                    session = signIn(acct);
                     Config.Account stored = app.config.findAccount(acct.name);   // update token, keep active unchanged
                     if (stored != null) { stored.uuid = session.uuid; stored.refreshToken = session.refreshToken; }
                     app.config.save();
+                } catch (InterruptedException stopped) {
+                    throw stopped;
                 } catch (Exception authEx) {
                     session = authEx instanceof java.io.IOException && !Launcher.hasInternet()
                             ? Auth.offlineSession(acct) : null;
                     if (session == null) {
                         System.out.println("!! sign-in failed: " + authEx.getMessage());
                         SwingUtilities.invokeLater(() ->
-                                app.info("Couldn't sign in as " + acct.name + ". Re-add that account in Settings."));
+                                app.info(needsNewSignIn(authEx)
+                                        ? "Microsoft wants you to sign in again as " + acct.name + ".\nAdd that account again in Settings."
+                                        : "Couldn't sign in as " + acct.name + " right now. Your account is fine.\n"
+                                          + "Microsoft or Mojang may be having problems, so try again in a few minutes.\n\n(" + reason(authEx) + ")"));
                         return;
                     }
                     System.out.println("== No internet: playing offline as " + acct.name + ", singleplayer only ==");
@@ -125,19 +130,31 @@ final class GameRunner {
                     if (app.config.minimizeOnPlay && app.frame != null) app.frame.setState(Frame.ICONIFIED);
                 });
                 long startedAt = System.currentTimeMillis();
-                Launcher.launch(v, p.version, fs.name, gameDir, p.ramMb, fabric, fs, p.name); // blocks until it closes
-                checkCrash(gameDir, startedAt);
+                Launcher.CHECKED.save();
+                int code = Launcher.launch(v, p.version, fs.name, gameDir, p.ramMb, fabric, fs, p.name); // blocks until it closes
+                if (code != 0 && !stopping.contains(p.name)) Launcher.CHECKED.forget();   // check every file again next time
+                if (!checkCrash(gameDir, startedAt) && code != 0 && !stopping.contains(p.name)) {
+                    SwingUtilities.invokeLater(() -> {
+                        if (app.confirm("Minecraft (" + p.name + ") closed because of a problem (code " + code + ").\n"
+                                + "Do you want to see its logs?")) app.showCard("logs");
+                    });
+                }
+            } catch (InterruptedException stopped) {
+                System.out.println("== Launch cancelled ==");
             } catch (Launcher.NotDownloadedException ex) {
                 System.out.println("!! " + ex.getMessage());
                 SwingUtilities.invokeLater(() -> app.info(ex.getMessage()));
             } catch (Exception ex) {
+                if (stopping.contains(p.name)) { System.out.println("== Launch cancelled =="); return; }
                 System.out.println("!! " + ex);
                 for (StackTraceElement s : ex.getStackTrace()) System.out.println("    at " + s);
+                SwingUtilities.invokeLater(() -> app.info("Couldn't start \"" + p.name + "\".\n\n" + reason(ex)));
             } finally {
                 app.accountsInUse.remove(acct.name);
                 app.profilesRunning.remove(p.name);
                 app.launchingCount--;
                 app.launchThreads.remove(p.name);
+                stopping.remove(p.name);
                 Launcher.progressListener = null;
                 SwingUtilities.invokeLater(() -> { app.profilesTab.refreshProfiles(); updateLaunchUI(); });
             }
@@ -158,17 +175,55 @@ final class GameRunner {
         }
     }
 
+    /** Profiles the player pressed Stop on, so their exit isn't reported as a problem. */
+    private final java.util.Set<String> stopping = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
     void stopProfile(Config.Profile p) {
         Thread t = app.launchThreads.get(p.name);
-        if (t != null) t.interrupt();   // cancel a launch still signing in / downloading
-        Launcher.stop(p.name);          // kill the game if it already started
+        if (t == null) return;
+        if (!stopping.add(p.name)) {          // pressed again: it isn't reacting
+            if (Launcher.isRunning(p.name) && app.confirm("\"" + p.name + "\" is still saving and closing.\n"
+                    + "Force it to close now? Anything not saved yet is lost.")) Launcher.kill(p.name);
+            return;
+        }
+        if (!Launcher.isRunning(p.name)) { t.interrupt(); return; }   // still signing in / downloading
+        app.progress.setString("Saving and closing " + p.name + "…");
+        new Thread(() -> Launcher.stop(p.name), "stop-" + p.name).start();
     }
 
-    /** After a game closes, if it wrote a fresh crash report, show it. */
-    void checkCrash(Path gameDir, long since) {
+    /** Signs in with the saved token; one short network hiccup is tried again. */
+    private Auth.Session signIn(Config.Account acct) throws Exception {
+        try {
+            return Auth.refresh(app.clientId(), acct.refreshToken, m -> System.out.println("  " + m));
+        } catch (InterruptedException stopped) {
+            throw stopped;
+        } catch (Exception first) {
+            if (needsNewSignIn(first)) throw first;
+            System.out.println("  (sign-in hiccup, trying once more: " + reason(first) + ")");
+            Thread.sleep(2000);
+            return Auth.refresh(app.clientId(), acct.refreshToken, m -> System.out.println("  " + m));
+        }
+    }
+
+    /** True when Microsoft rejected the saved sign-in itself, not when a server is just down. */
+    static boolean needsNewSignIn(Exception e) {
+        String m = String.valueOf(e.getMessage());
+        return m.contains("invalid_grant") || m.contains("interaction_required") || m.contains("Xbox")
+                || m.contains("child account") || m.contains("own Minecraft");
+    }
+
+    static String reason(Exception e) {
+        String m = e.getMessage();
+        if (e instanceof java.net.ConnectException || e instanceof java.net.UnknownHostException
+                || e instanceof java.net.http.HttpTimeoutException) return "Couldn't reach the download servers. Check your internet.";
+        return m == null || m.isBlank() ? e.getClass().getSimpleName() : m.length() > 300 ? m.substring(0, 300) + "…" : m;
+    }
+
+    /** After a game closes, if it wrote a fresh crash report, show it. Returns whether there was one. */
+    boolean checkCrash(Path gameDir, long since) {
         try {
             Path cr = gameDir.resolve("crash-reports");
-            if (!Files.isDirectory(cr)) return;
+            if (!Files.isDirectory(cr)) return false;
             Path newest = null; long newestT = 0;
             try (Stream<Path> s = Files.list(cr)) {
                 for (Path p : (Iterable<Path>) s::iterator) {
@@ -181,8 +236,10 @@ final class GameRunner {
                 final Path file = newest;
                 final String content = Files.readString(newest);
                 SwingUtilities.invokeLater(() -> showCrash(file, content));
+                return true;
             }
         } catch (Exception ignored) { }
+        return false;
     }
 
     void showCrash(Path file, String content) {

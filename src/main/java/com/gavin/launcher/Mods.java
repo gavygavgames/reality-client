@@ -47,7 +47,7 @@ public final class Mods {
             queue.add("fabric-api");                   // always
             queue.addAll(needed);
 
-            Set<String> handled = new HashSet<>();
+            Set<String> handled = new HashSet<>(), nested = null;
             while (!queue.isEmpty()) {
                 String raw = queue.poll();
                 String id = normalize(raw);
@@ -57,6 +57,9 @@ public final class Mods {
                 // fabric-api jar we always ensure — never separate Modrinth projects. Skipping them
                 // avoids ~a dozen failing API lookups on every launch.
                 if (id.startsWith("fabric-") && !id.equals("fabric-api")) continue;
+
+                if (nested == null) nested = allNestedIds(modsDir);
+                if (nested.contains(id)) continue;     // packed inside another mod
 
                 Resolved r = resolve(id, mcVersion);
                 if (r == null) {
@@ -111,6 +114,14 @@ public final class Mods {
         return n.replace(".jar.disabled", "").replace(".jar", "");
     }
 
+    /** Whether the jar says it works on this Minecraft version. */
+    static boolean isFor(Path jar, String mcVersion) {
+        JsonObject m = readModJson(jar);
+        if (m == null) return false;
+        JsonElement mc = rules(m, "depends").get("minecraft");
+        return mc == null || FabricVersion.matches(mcVersion, mc);
+    }
+
     /** The mod's fabric id, or "" if it isn't a Fabric mod. */
     public static String modId(Path jar) {
         JsonObject m = readModJson(jar);
@@ -158,24 +169,196 @@ public final class Mods {
         return "Custom";
     }
 
+    enum UpdateState { UPDATED, UP_TO_DATE, NOT_ON_MODRINTH, HELD_BACK, FAILED }
+
+    /** What happened to one mod: detail is the new filename, or why it wasn't updated. */
+    record UpdateResult(UpdateState state, String detail) { }
+
+    /** One installed jar and, while a newer version is planned for it, that downloaded version. */
+    private static final class Plan {
+        Path jar, fresh, dest;
+        JsonObject old, next;
+        boolean enabled;
+        UpdateResult result;
+        JsonObject current() { return next != null ? next : old; }
+        void drop(String why) { next = null; result = new UpdateResult(UpdateState.HELD_BACK, why); }
+    }
+
     /**
-     * Check Modrinth for a newer build of this jar (matched by its mod id) for mcVersion.
-     * If a different (newer) file is available, downloads it, removes the old jar, and
-     * returns the new filename. Returns null if there's nothing newer or no match.
+     * Updates these mods from Modrinth. A mod is recognised by the exact file (its hash), never by
+     * its name or id, so a home-made mod can't be swapped for someone else's mod with the same id.
+     * All new versions are checked together first; the ones that wouldn't work with the rest of the
+     * folder (new Sodium with an older Iris) stay on their old version.
      */
-    public static String updateMod(Path jar, Path modsDir, String mcVersion) throws Exception {
-        JsonObject m = readModJson(jar);
-        if (m == null || !m.has("id")) return null;
-        Resolved r = resolve(m.get("id").getAsString(), mcVersion);
-        if (r == null) return null;
-        String current = jar.getFileName().toString().replace(".disabled", "");
-        if (current.equals(r.filename)) return null;      // already the newest build
-        Path dest = modsDir.resolve(r.filename);
-        if (Files.exists(dest)) return null;
-        Launcher.download(r.url, dest, null);
-        Files.deleteIfExists(jar);
-        ensureDependencies(modsDir, mcVersion);
-        return r.filename;
+    static java.util.Map<Path, UpdateResult> updateMods(List<Path> jars, Path modsDir, String mcVersion) throws Exception {
+        List<Plan> folder = new ArrayList<>();
+        try (Stream<Path> s = Files.list(modsDir)) {
+            for (Path p : s.sorted().toList()) {
+                String n = p.getFileName().toString();
+                if (!n.endsWith(".jar") && !n.endsWith(".jar.disabled")) continue;
+                Plan plan = new Plan();
+                plan.jar = p; plan.old = readModJson(p); plan.enabled = n.endsWith(".jar");
+                folder.add(plan);
+            }
+        }
+        try {
+            Set<Path> targets = new HashSet<>();
+            for (Plan p : folder) {
+                if (!jars.contains(p.jar)) continue;
+                try { findUpdate(p, modsDir, mcVersion, targets); }
+                catch (Exception ex) { p.next = null; p.result = new UpdateResult(UpdateState.FAILED, ex.getMessage()); }
+            }
+            holdBackClashes(folder, mcVersion);
+            swapJars(folder.stream().filter(p -> p.next != null).toList());
+        } finally {
+            for (Plan p : folder) if (p.fresh != null) Files.deleteIfExists(p.fresh);
+        }
+        java.util.Map<Path, UpdateResult> out = new java.util.LinkedHashMap<>();
+        for (Plan p : folder) if (p.result != null) out.put(p.jar, p.result);
+        return out;
+    }
+
+    /** Asks Modrinth about this exact file and downloads the newer version, if there is one, next to it. */
+    private static void findUpdate(Plan p, Path modsDir, String mcVersion, Set<Path> targets) throws Exception {
+        String hash = Launcher.sha1(p.jar);
+        String body = "{\"loaders\":[\"fabric\"],\"game_versions\":[" + GSON.toJson(mcVersion) + "]}";
+        String res = Launcher.postJson(API + "/version_file/" + hash + "/update?algorithm=sha1", body);
+        if (res == null) { p.result = new UpdateResult(UpdateState.NOT_ON_MODRINTH, ""); return; }
+
+        p.result = new UpdateResult(UpdateState.UP_TO_DATE, "");
+        JsonObject file = primaryFile(GSON.fromJson(res, JsonObject.class));
+        if (file == null) return;
+        String newHash = file.getAsJsonObject("hashes").get("sha1").getAsString();
+        String filename = Path.of(file.get("filename").getAsString()).getFileName().toString();
+        p.dest = modsDir.resolve(p.enabled ? filename : filename + ".disabled");
+        if (newHash.equals(hash) || (Files.exists(p.dest) && !p.dest.equals(p.jar)) || !targets.add(p.dest)) return;
+
+        p.fresh = Files.createTempFile(modsDir, "update", ".part");
+        Files.write(p.fresh, Launcher.getBytes(file.get("url").getAsString()));
+        if (!Launcher.sha1(p.fresh).equals(newHash)) throw new java.io.IOException("the download was damaged, try again");
+        p.next = readModJson(p.fresh);
+        if (p.next == null || !p.next.has("id") || !p.next.has("version")) { p.drop("the new file isn't a Fabric mod"); return; }
+        JsonElement mc = rules(p.next, "depends").get("minecraft");
+        if (mc != null && !FabricVersion.matches(mcVersion, mc)) { p.drop("the new version isn't for Minecraft " + mcVersion); return; }
+        p.result = new UpdateResult(UpdateState.UPDATED, filename);
+    }
+
+    /** Drops planned updates one at a time until the enabled mods that are left all accept each other. */
+    private static void holdBackClashes(List<Plan> folder, String mcVersion) {
+        List<Plan> on = folder.stream().filter(p -> p.enabled && p.old != null && p.old.has("id") && p.old.has("version")).toList();
+        while (dropOneClash(on, mcVersion)) { }
+    }
+
+    private static boolean dropOneClash(List<Plan> on, String mcVersion) {
+        java.util.Map<String, List<Plan>> byId = new java.util.HashMap<>();
+        for (Plan p : on) for (String id : idsOf(p.current())) byId.computeIfAbsent(id, k -> new ArrayList<>()).add(p);
+
+        for (Plan p : on) {
+            for (var rule : rules(p.current(), "breaks").entrySet()) {
+                List<Plan> others = byId.getOrDefault(rule.getKey(), List.of());
+                if (others.isEmpty() || others.contains(p)) continue;
+                if (others.stream().allMatch(o -> FabricVersion.matches(versionOf(o), rule.getValue()))
+                        && dropEither(p, others)) return true;
+            }
+            for (var rule : rules(p.current(), "depends").entrySet()) {
+                String id = rule.getKey();
+                if (BUILTIN.contains(id) || id.startsWith("fabric-") || id.equals("fabric")) continue;
+                List<Plan> others = byId.getOrDefault(id, List.of());
+                if (!others.isEmpty()) {
+                    if (others.stream().noneMatch(o -> FabricVersion.matches(versionOf(o), rule.getValue()))
+                            && dropEither(p, others)) return true;
+                    continue;
+                }
+                // Nobody provides it any more: either an update renamed itself, or a new version wants a mod you don't have.
+                for (Plan o : on) if (o != p && o.next != null && idsOf(o.old).contains(id)) {
+                    o.drop("your " + nameOf(p) + " still needs the old version");
+                    return true;
+                }
+                if (p.next != null && !nestedIds(p.fresh).contains(id) && bySlug(id, mcVersion) == null) {
+                    p.drop("the new version needs another mod you don't have (" + id + ")");
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean dropEither(Plan p, List<Plan> others) {
+        if (p.next != null) { p.drop("the new version doesn't work with your " + nameOf(others.get(0))); return true; }
+        for (Plan o : others) if (o.next != null) { o.drop("the new version doesn't work with your " + nameOf(p)); return true; }
+        return false;
+    }
+
+    /** Puts the new jars in place. If any old jar is in use by a running game, nothing changes. */
+    private static void swapJars(List<Plan> updates) throws java.io.IOException {
+        List<Plan> moved = new ArrayList<>();
+        try {
+            for (Plan p : updates) {
+                Files.move(p.jar, aside(p), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                moved.add(p);
+            }
+            for (Plan p : updates) Files.move(p.fresh, p.dest);
+        } catch (java.io.IOException e) {
+            for (Plan p : moved) {
+                if (!Files.exists(p.fresh)) Files.deleteIfExists(p.dest);
+                Files.move(aside(p), p.jar);
+            }
+            throw new java.io.IOException("a mod file is in use. Close Minecraft and try again");
+        }
+        for (Plan p : updates) Files.deleteIfExists(aside(p));
+    }
+
+    private static Path aside(Plan p) { return p.jar.resolveSibling(p.jar.getFileName() + ".old"); }
+
+    private static String versionOf(Plan p) { return p.current().get("version").getAsString(); }
+
+    private static String nameOf(Plan p) { return p.old.has("name") ? p.old.get("name").getAsString() : p.old.get("id").getAsString(); }
+
+    private static JsonObject rules(JsonObject mod, String key) {
+        return mod.has(key) && mod.get(key).isJsonObject() ? mod.getAsJsonObject(key) : new JsonObject();
+    }
+
+    private static Set<String> idsOf(JsonObject mod) {
+        Set<String> ids = new HashSet<>();
+        ids.add(mod.get("id").getAsString());
+        if (mod.has("provides") && mod.get("provides").isJsonArray())
+            for (JsonElement e : mod.getAsJsonArray("provides")) ids.add(e.getAsString());
+        return ids;
+    }
+
+    private static Set<String> allNestedIds(Path modsDir) throws Exception {
+        List<Path> jars;
+        try (Stream<Path> s = Files.list(modsDir)) { jars = s.filter(p -> p.getFileName().toString().endsWith(".jar")).toList(); }
+        Set<String> ids = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        jars.parallelStream().forEach(j -> nestedIds(j).forEach(id -> ids.add(id.toLowerCase())));
+        return ids;
+    }
+
+    /** Ids of the mods packed inside this jar. */
+    private static Set<String> nestedIds(Path jar) {
+        Set<String> ids = new HashSet<>();
+        try (ZipFile zf = new ZipFile(jar.toFile())) {
+            for (ZipEntry e : zf.stream().filter(x -> x.getName().endsWith(".jar")).toList()) {
+                try (var in = new java.util.zip.ZipInputStream(zf.getInputStream(e))) {
+                    for (ZipEntry n; (n = in.getNextEntry()) != null; ) {
+                        if (!n.getName().equals("fabric.mod.json")) continue;
+                        ids.addAll(idsOf(GSON.fromJson(new String(in.readAllBytes(), StandardCharsets.UTF_8), JsonObject.class)));
+                        break;
+                    }
+                }
+            }
+        } catch (Exception ignored) { }
+        return ids;
+    }
+
+    /** The main download of a Modrinth version (not its sources jar or signature). */
+    private static JsonObject primaryFile(JsonObject version) {
+        JsonArray files = version.getAsJsonArray("files");
+        for (JsonElement e : files) {
+            JsonObject f = e.getAsJsonObject();
+            if (f.has("primary") && f.get("primary").getAsBoolean()) return f;
+        }
+        return files.isEmpty() ? null : files.get(0).getAsJsonObject();
     }
 
     /** The mod's own icon image (from its fabric.mod.json "icon"), or null. */

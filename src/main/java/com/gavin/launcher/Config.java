@@ -5,6 +5,7 @@ import com.google.gson.GsonBuilder;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -16,6 +17,7 @@ public final class Config {
 
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final Path FILE = Path.of("run", "launcher.json");
+    private static final Path BACKUP = Path.of("run", "launcher.json.bak");
 
     // ---- global settings ----
     public String username = "Gavin";
@@ -60,6 +62,7 @@ public final class Config {
         public int port = 25565;           // the port the server listens on
         public String bindIp = "";         // address to bind to; "" = all networks (the usual choice)
         public boolean tunnel = false;     // expose worldwide via a playit.gg tunnel
+        public String folder;              // folder under run/server; stays the same when the server is renamed
         public Server() { }
         public Server(String name, String version, String loader, int ramMb) {
             this.name = name; this.version = version; this.loader = loader; this.ramMb = ramMb;
@@ -96,38 +99,89 @@ public final class Config {
             this.version = version;
             this.loader = loader;
             this.ramMb = ramMb;
-            this.gameDir = "profiles/" + name;
+            this.gameDir = "profiles/" + safeFolder(name);
         }
     }
 
     // ------------------------------------------------------------- load / save
 
     public static Config load() {
-        try {
-            if (Files.exists(FILE)) {
-                Config c = GSON.fromJson(Files.readString(FILE), Config.class);
-                if (c != null) {
-                    if (c.profiles == null) c.profiles = new ArrayList<>();
-                    if (c.servers == null) c.servers = new ArrayList<>();
-                    c.ensureDefaults();
-                    return c;
-                }
-            }
-        } catch (Exception e) {
-            System.out.println("(couldn't read launcher.json, starting fresh: " + e.getMessage() + ")");
+        Config c = read(FILE);
+        if (c != null) {
+            try { Files.copy(FILE, BACKUP, StandardCopyOption.REPLACE_EXISTING); } catch (Exception ignored) { }
+            return c;
         }
-        Config c = new Config();
-        c.ensureDefaults();
+        if (Files.exists(FILE)) {       // damaged: keep it aside, never save over it
+            try { Files.move(FILE, FILE.resolveSibling("launcher.json.damaged"), StandardCopyOption.REPLACE_EXISTING); }
+            catch (Exception ignored) { }
+        }
+        c = read(BACKUP);
+        if (c != null) System.out.println("(launcher.json was damaged or missing; restored the backup)");
+        else {
+            c = new Config();
+            c.ensureDefaults();
+        }
         c.save();
         return c;
     }
 
-    public void save() {
+    /** The settings in this file, or null if it's missing or damaged. */
+    private static Config read(Path file) {
+        try {
+            if (!Files.exists(file)) return null;
+            Config c = GSON.fromJson(Files.readString(file), Config.class);
+            if (c == null) return null;
+            if (c.profiles == null) c.profiles = new ArrayList<>();
+            if (c.servers == null) c.servers = new ArrayList<>();
+            c.ensureDefaults();
+            return c;
+        } catch (Exception e) {
+            System.out.println("(couldn't read " + file.getFileName() + ": " + e.getMessage() + ")");
+            return null;
+        }
+    }
+
+    /** Written to a second file first, so a crash halfway can't damage the real one. */
+    public synchronized void save() {
         try {
             Files.createDirectories(FILE.getParent());
-            Files.writeString(FILE, GSON.toJson(this));
+            Path tmp = FILE.resolveSibling("launcher.json.tmp");
+            Files.writeString(tmp, GSON.toJson(this));
+            Files.move(tmp, FILE, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } catch (Exception e) {
             System.out.println("(couldn't save launcher.json: " + e.getMessage() + ")");
+        }
+    }
+
+    // ------------------------------------------------------------- folders
+
+    /** A name with the characters Windows doesn't allow in folder names replaced. */
+    static String safeFolder(String name) {
+        String s = name.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_").replaceAll("[. ]+$", "").trim();
+        return s.isEmpty() ? "folder" : s;
+    }
+
+    /** A game folder for a new profile that no other profile uses (a renamed profile keeps its old folder). */
+    public String freeGameDir(String name, boolean mustBeNew) {
+        String base = "profiles/" + safeFolder(name), dir = base;
+        for (int i = 2; gameDirTaken(dir, mustBeNew); i++) dir = base + " " + i;
+        return dir;
+    }
+
+    private boolean gameDirTaken(String dir, boolean mustBeNew) {
+        for (Profile p : profiles) if (dir.equalsIgnoreCase(p.gameDir)) return true;
+        Path path = Path.of("run").resolve(dir);
+        return SharedFolders.isLink(path) || (mustBeNew && Files.exists(path));
+    }
+
+    /** A folder under run/server that no other server uses. */
+    public String freeServerFolder(String name) {
+        String base = safeFolder(name.replaceAll("[^a-zA-Z0-9-_ ]", "_")), folder = base;
+        for (int i = 2; ; i++) {
+            boolean taken = false;
+            for (Server s : servers) if (folder.equalsIgnoreCase(s.folder)) taken = true;
+            if (!taken) return folder;
+            folder = base + " " + i;
         }
     }
 
@@ -137,6 +191,16 @@ public final class Config {
         if (javaByVersion == null) javaByVersion = new java.util.HashMap<>();
         if (profiles.isEmpty()) {
             profiles.add(new Profile("Main", "26.2", "vanilla", 4096));
+        }
+        for (Profile p : profiles) {
+            if (p.name == null) p.name = "Profile";
+            try { if (p.gameDir != null) Path.of(p.gameDir); }
+            catch (java.nio.file.InvalidPathException bad) { p.gameDir = null; }   // made by 2.3 or older from a name like "PvP: 1"
+            if (p.gameDir == null || p.gameDir.isBlank()) p.gameDir = freeGameDir(p.name, false);
+        }
+        for (Server s : servers) if (s.folder == null || s.folder.isBlank()) {
+            String old = s.name.replaceAll("[^a-zA-Z0-9-_ ]", "_").trim();   // where 2.3 and older kept it
+            s.folder = old.isEmpty() ? "server" : old;
         }
         if (selectedProfile == null || selectedProfile.isBlank() || find(selectedProfile) == null) {
             selectedProfile = profiles.get(0).name;

@@ -334,6 +334,23 @@ final class WardrobeTab {
         }
     }
 
+    /** Gives a new profile the Reality skin and cape your other profiles have. */
+    void copyCosmeticsTo(Config.Profile target) {
+        for (var where : java.util.List.<java.util.function.Function<Config.Profile, Path>>of(this::skinFile, this::skinGifFile,
+                this::capeFile, this::capeGifFile, p -> capeOff(capeFile(p)), p -> capeOff(capeGifFile(p)))) {
+            for (Config.Profile p : app.config.profiles) {
+                if (p == target || !Files.exists(where.apply(p))) continue;
+                try {
+                    Path dest = where.apply(target);
+                    if (Files.exists(dest)) break;
+                    Files.createDirectories(dest.getParent());
+                    Files.copy(where.apply(p), dest);
+                } catch (Exception ex) { System.out.println("  (couldn't copy your skin/cape: " + ex.getMessage() + ")"); }
+                break;
+            }
+        }
+    }
+
     /** Pick a PNG or animated GIF and install it as the cape in every profile's config folder. */
     void setCapeImage() {
         File src = app.pickFileNative("Pick a cape image (64×32 PNG/WebP, or an animated GIF)", "png", "gif", "webp");

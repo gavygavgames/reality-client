@@ -35,31 +35,45 @@ final class ProfileWizard {
         put("realitytag",  "Reality Tag");
         put("stackdrop",   "Custom Stack Drop Key");
         put("kits",        "Kits (/kit commands — singleplayer & servers)");
+        put("gavyorbitals", "All the Orbitals (/orbitals)");
     }};
     static final Path REALITY_MODS_DIR = REALITY_CONTENT.resolve("mods").resolve("reality");
 
-    /** Copy every bundled Reality Mod jar into a profile's mods folder (skips ones already present by id). */
-    int installRealityMods(Path modsDir) {
+    /** The bundled Reality Mod jars built for this Minecraft version ("...-mc26.3.jar"). */
+    static List<Path> realityModsFor(String mcVersion) {
+        try (Stream<Path> s = Files.list(REALITY_MODS_DIR)) {
+            return s.filter(f -> f.getFileName().toString().endsWith("-mc" + mcVersion + ".jar")).sorted().toList();
+        } catch (Exception e) { return List.of(); }
+    }
+
+    /**
+     * Copy the Reality Mods for this Minecraft version into a profile's mods folder. Ones already there are
+     * skipped; a copy built for another version is replaced, because it would stop the game from starting.
+     */
+    int installRealityMods(Path modsDir, String mcVersion) {
         int n = 0;
-        if (!Files.isDirectory(REALITY_MODS_DIR)) return 0;
+        List<Path> bundled = realityModsFor(mcVersion);
+        if (bundled.isEmpty()) { System.out.println("  (no Reality Mods for Minecraft " + mcVersion + " yet)"); return 0; }
         try {
             Files.createDirectories(modsDir);
             // ids already installed (enabled or disabled) so we don't double-add
             java.util.Set<String> present = new java.util.HashSet<>();
             try (Stream<Path> s = Files.list(modsDir)) {
-                s.filter(Files::isRegularFile).forEach(f -> {
+                for (Path f : s.filter(Files::isRegularFile).toList()) {
                     String id = Mods.modId(f);
-                    if (!id.isBlank()) present.add(id);
-                });
-            } catch (Exception ignored) { }
-            try (Stream<Path> s = Files.list(REALITY_MODS_DIR)) {
-                for (Path jar : (Iterable<Path>) s.filter(f -> f.getFileName().toString().endsWith(".jar"))::iterator) {
-                    String id = Mods.modId(jar);
-                    if (!id.isBlank() && present.contains(id)) continue;   // already there
-                    Files.copy(jar, modsDir.resolve(jar.getFileName().toString()), StandardCopyOption.REPLACE_EXISTING);
-                    System.out.println("  + Reality Mod: " + jar.getFileName());
-                    n++;
+                    if (id.isBlank()) continue;
+                    var built = java.util.regex.Pattern.compile("-mc(\\d+(\\.\\d+)*)\\.jar(\\.disabled)?$").matcher(f.getFileName().toString());
+                    if (isRealityMod(id) && built.find() && !built.group(1).equals(mcVersion)) {
+                        Files.delete(f);
+                        System.out.println("  - " + f.getFileName() + " (built for another version)");
+                    } else present.add(id);
                 }
+            }
+            for (Path jar : bundled) {
+                if (present.contains(Mods.modId(jar))) continue;   // already there
+                Files.copy(jar, modsDir.resolve(jar.getFileName().toString()), StandardCopyOption.REPLACE_EXISTING);
+                System.out.println("  + Reality Mod: " + jar.getFileName());
+                n++;
             }
         } catch (Exception ex) {
             System.out.println("  (couldn't add Reality Mods: " + ex.getMessage() + ")");
@@ -78,9 +92,14 @@ final class ProfileWizard {
             app.info("Reality Mods need a Fabric profile — switch " + p.name + "'s loader to Fabric first.");
             return;
         }
+        if (realityModsFor(p.version).isEmpty()) {
+            app.info("There are no Reality Mods for Minecraft " + p.version + " yet.");
+            return;
+        }
+        if (app.profilesRunning.contains(p.name)) { app.info("Close Minecraft (" + p.name + ") first."); return; }
         Path modsDir = app.contentTab.modsDir();
         new Thread(() -> {
-            int n = installRealityMods(modsDir);
+            int n = installRealityMods(modsDir, p.version);
             try { Mods.ensureDependencies(modsDir, p.version); } catch (Exception ignored) { }
             SwingUtilities.invokeLater(() -> {
                 app.contentTab.refreshMods();
@@ -196,7 +215,9 @@ final class ProfileWizard {
 
         // create
         Config.Profile prof = new Config.Profile(name, version, loader, ramMb);
+        prof.gameDir = app.config.freeGameDir(name, false);
         app.config.profiles.add(prof);
+        app.wardrobeTab.copyCosmeticsTo(prof);
         app.config.selectedProfile = name;
         app.config.save();
         app.profilesTab.refreshProfiles();
@@ -230,11 +251,10 @@ final class ProfileWizard {
             // Every Fabric profile ships with the built-in Reality Mods.
             if ("fabric".equalsIgnoreCase(p.loader)) {
                 System.out.println("== Adding Reality Mods ==");
-                int n = installRealityMods(modsDir);
-                if (n == 0) System.out.println("  (Reality Mods already present)");
+                installRealityMods(modsDir, p.version);
             }
 
-            if (orbital) copyContent(REALITY_CONTENT.resolve("mods"), "orbit", p.version, modsDir, "Orbital mod");
+            if (orbital && realityModsFor(p.version).stream().noneMatch(j -> Mods.modId(j).equals("gavyorbitals"))) copyContent(REALITY_CONTENT.resolve("mods"), "orbit", p.version, modsDir, "Orbital mod");
             if (boss)    copyContent(REALITY_CONTENT.resolve("mods"), "boss", p.version, modsDir, "Boss mod");
             if (texture) copyContent(REALITY_CONTENT.resolve("resourcepacks"), "", p.version, rpDir, "Reality texture pack");
 
@@ -257,9 +277,11 @@ final class ProfileWizard {
             if (candidates.isEmpty()) { System.out.println("  (" + label + " not added yet — send me the file)"); return; }
             // prefer a version-specific build whose name contains mc<version>. , else the first match
             String marker = "mc" + version.toLowerCase() + ".";
+            boolean perVersion = candidates.stream().anyMatch(f -> f.getFileName().toString().toLowerCase().matches(".*mc\\d.*"));
             Path match = candidates.stream()
                     .filter(f -> f.getFileName().toString().toLowerCase().contains(marker))
-                    .findFirst().orElse(candidates.get(0));
+                    .findFirst().orElse(perVersion ? null : candidates.get(0));
+            if (match == null) { System.out.println("  (" + label + " isn't made for " + version + ")"); return; }
             Files.createDirectories(destDir);
             Files.copy(match, destDir.resolve(match.getFileName().toString()), StandardCopyOption.REPLACE_EXISTING);
             System.out.println("  + " + label + ": " + match.getFileName());
@@ -361,9 +383,16 @@ final class ProfileWizard {
             p.bannerPath = bannerPath;
             p.category = String.valueOf(catBox.getSelectedItem());
             p.pinned = pinBox.isSelected();
+            p.gameDir = app.config.freeGameDir(name, false);
             app.config.profiles.add(p);
+            app.wardrobeTab.copyCosmeticsTo(p);
             app.config.selectedProfile = name;
         } else {
+            if (!name.equals(existing.name) && app.profilesRunning.contains(existing.name)) {
+                app.info("Close Minecraft (" + existing.name + ") before renaming it.");
+                return false;
+            }
+            if (existing.name.equals(app.config.selectedProfile)) app.config.selectedProfile = name;
             existing.name = name;
             existing.version = version;
             existing.loader = loader;
@@ -372,7 +401,7 @@ final class ProfileWizard {
             existing.bannerPath = bannerPath;
             existing.category = String.valueOf(catBox.getSelectedItem());
             existing.pinned = pinBox.isSelected();
-            if (existing.gameDir == null || existing.gameDir.isBlank()) existing.gameDir = "profiles/" + name;
+            if (existing.gameDir == null || existing.gameDir.isBlank()) existing.gameDir = app.config.freeGameDir(name, false);
         }
         app.config.save();
         return true;

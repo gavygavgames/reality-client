@@ -381,20 +381,37 @@ final class ContentTab {
         refreshMods();
     }
 
-    static final String UPDATE_CONFIRM =
-            "It will replace the current mod with an updated version, data may be lost. Proceed? Yes/No";
+    static final String UPDATE_CONFIRM = "This replaces the mod with its newest version from Modrinth. Continue?";
+    static final String UPDATE_ALL_CONFIRM = "This updates the mods that came from Modrinth to their newest versions.\n"
+            + "Your own mods are left alone. Continue?";
+
+    /** Swapping a jar while its game runs crashes that game. */
+    private boolean gameOpen(Config.Profile p) {
+        if (!app.profilesRunning.contains(p.name)) return false;
+        app.info("Close Minecraft (" + p.name + ") before updating its mods.");
+        return true;
+    }
 
     void updateOne(CItem it) {
         if (it.kind != Kind.MOD) return;
+        Config.Profile p = app.config.selected();
+        if (gameOpen(p)) return;
         if (JOptionPane.showConfirmDialog(app.frame, UPDATE_CONFIRM, "Update mod",
                 JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE) != JOptionPane.YES_OPTION) return;
-        String ver = app.config.selected().version;
+        Path dir = modsDir();
         new Thread(() -> {
             try {
-                String f = Mods.updateMod(it.file, modsDir(), ver);
+                Mods.UpdateResult r = Mods.updateMods(List.of(it.file), dir, p.version).get(it.file);
+                if (r.state() == Mods.UpdateState.UPDATED) Mods.ensureDependencies(dir, p.version);
                 SwingUtilities.invokeLater(() -> {
-                    if (f == null) app.info("\"" + it.name + "\" is already up to date (or no Modrinth build for " + ver + ").");
-                    else { System.out.println("updated " + it.name + " → " + f); refreshMods(); }
+                    switch (r.state()) {
+                        case UPDATED -> { System.out.println("updated " + it.name + " → " + r.detail()); refreshMods(); }
+                        case UP_TO_DATE -> app.info("\"" + it.name + "\" is already up to date.");
+                        case NOT_ON_MODRINTH -> app.info("\"" + it.name + "\" didn't come from Modrinth, or has no "
+                                + p.version + " version there, so it was left alone.");
+                        case HELD_BACK -> app.info("\"" + it.name + "\" was not updated: " + r.detail() + ".");
+                        case FAILED -> app.info("Couldn't update " + it.name + ": " + r.detail());
+                    }
                 });
             } catch (Exception ex) {
                 SwingUtilities.invokeLater(() -> app.info("Couldn't update " + it.name + ": " + ex.getMessage()));
@@ -403,23 +420,44 @@ final class ContentTab {
     }
 
     void updateAllMods() {
-        if (JOptionPane.showConfirmDialog(app.frame, UPDATE_CONFIRM, "Update all mods",
+        Config.Profile p = app.config.selected();
+        if (gameOpen(p)) return;
+        if (JOptionPane.showConfirmDialog(app.frame, UPDATE_ALL_CONFIRM, "Update all mods",
                 JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE) != JOptionPane.YES_OPTION) return;
-        String ver = app.config.selected().version;
+        Path dir = modsDir();
         List<CItem> mods = new ArrayList<>();
         for (CItem it : scanContent()) if (it.kind == Kind.MOD) mods.add(it);
         new Thread(() -> {
-            int n = 0;
-            for (CItem it : mods) {
-                try { if (Mods.updateMod(it.file, modsDir(), ver) != null) n++; }
-                catch (Exception ex) { System.out.println("(update skipped " + it.name + ": " + ex.getMessage() + ")"); }
-            }
-            final int count = n;
-            SwingUtilities.invokeLater(() -> {
-                app.info(count == 0 ? "All mods are already up to date." : "Updated " + count + " mod" + (count == 1 ? "" : "s") + ".");
-                refreshMods();
-            });
+            String summary = updateAll(mods, dir, p.version);
+            SwingUtilities.invokeLater(() -> { app.info(summary); refreshMods(); });
         }, "update-all").start();
+    }
+
+    /** Updates every mod in the list and returns the message to show. */
+    static String updateAll(List<CItem> mods, Path dir, String mcVersion) {
+        java.util.Map<Path, Mods.UpdateResult> results;
+        try { results = Mods.updateMods(mods.stream().map(it -> it.file).toList(), dir, mcVersion); }
+        catch (Exception ex) { return "No mods were updated: " + ex.getMessage() + "."; }
+        int updated = 0, own = 0;
+        List<String> held = new ArrayList<>(), failed = new ArrayList<>();
+        for (CItem it : mods) {
+            Mods.UpdateResult r = results.get(it.file);
+            if (r == null) continue;
+            switch (r.state()) {
+                case UPDATED -> { updated++; System.out.println("updated " + it.name + " → " + r.detail()); }
+                case NOT_ON_MODRINTH -> own++;
+                case HELD_BACK -> held.add(it.name + ": " + r.detail());
+                case FAILED -> failed.add(it.name + ": " + r.detail());
+                case UP_TO_DATE -> { }
+            }
+        }
+        if (updated > 0) Mods.ensureDependencies(dir, mcVersion);
+        StringBuilder sb = new StringBuilder(updated == 0 ? "No mods were updated."
+                : "Updated " + updated + " mod" + (updated == 1 ? "" : "s") + ".");
+        if (own > 0) sb.append("\nLeft alone (your own, or not on Modrinth for ").append(mcVersion).append("): ").append(own);
+        if (!held.isEmpty()) sb.append("\n\nKept on the old version:\n• ").append(String.join("\n• ", held));
+        if (!failed.isEmpty()) sb.append("\n\nCouldn't update:\n• ").append(String.join("\n• ", failed));
+        return sb.toString();
     }
 
     /** "Add" button: file chooser scoped to the active category (jars for mods, zips for packs). */

@@ -280,6 +280,7 @@ public final class Auth {
         if (prof.statusCode() == 404) {
             throw new RuntimeException("This account doesn't own Minecraft: Java Edition.");
         }
+        if (prof.statusCode() / 100 != 2) throw new RuntimeException("HTTP " + prof.statusCode() + " from Minecraft's profile service");
         JsonObject profile = GSON.fromJson(prof.body(), JsonObject.class);
         String name = profile.get("name").getAsString();
         String uuid = profile.get("id").getAsString(); // 32 hex, no dashes
