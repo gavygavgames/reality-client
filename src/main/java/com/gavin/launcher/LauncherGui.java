@@ -36,6 +36,7 @@ public final class LauncherGui {
     final ProfilesTab profilesTab = new ProfilesTab(this);
     final ProfileWizard profileWizard = new ProfileWizard(this);
     final ContentTab contentTab = new ContentTab(this);
+    final ModGroups modGroups = new ModGroups(this);
     final ModrinthBrowser modrinthBrowser = new ModrinthBrowser(this);
     final ServersTab serversTab = new ServersTab(this);
     final WorldsTab worldsTab = new WorldsTab(this);
@@ -200,6 +201,7 @@ public final class LauncherGui {
         }, "share-folders").start();
         new Thread(() -> Fabric.saveMissingProfiles(config), "save-fabric").start();
         if (config.backupWorlds) backupAllWorlds();
+        new Thread(() -> RealityModUpdates.refresh(ProfileWizard.REALITY_MODS_DIR), "reality-mod-updates").start();
     }
 
     /** On startup, check GitHub Releases; if a newer build exists, reveal the Update button. */

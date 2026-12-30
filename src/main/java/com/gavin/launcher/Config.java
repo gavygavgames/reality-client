@@ -49,6 +49,8 @@ public final class Config {
     public String activeAccount = "";         // name of the signed-in account in use
 
     public List<Profile> profiles = new ArrayList<>();
+    /** Mods that are turned on or off together: group name to mod ids. */
+    public java.util.Map<String, java.util.Set<String>> modGroups = null;
 
     // ---- hosted servers (Dawn-style local hosting) ----
     public List<Server> servers = new ArrayList<>();
@@ -194,6 +196,7 @@ public final class Config {
 
     private void ensureDefaults() {
         if (javaByVersion == null) javaByVersion = new java.util.HashMap<>();
+        if (modGroups == null) { modGroups = new java.util.LinkedHashMap<>(); ModGroups.addDefaults(modGroups); }
         if (profiles.isEmpty()) {
             profiles.add(new Profile("Main", "26.2", "vanilla", 4096));
         }

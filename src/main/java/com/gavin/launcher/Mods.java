@@ -251,11 +251,16 @@ public final class Mods {
     }
 
     /** Names of the enabled mods that stop working without this one. */
-    static List<String> neededBy(Path jar, Path modsDir) {
-        JsonObject m = readModJson(jar);
-        if (m == null || !m.has("id")) return List.of();
-        Set<String> ids = idsOf(m);
-        List<Path> others = enabledJars(modsDir).stream().filter(p -> !p.equals(jar)).toList();
+    static List<String> neededBy(Path jar, Path modsDir) { return neededBy(List.of(jar), modsDir); }
+
+    /** Names of the other enabled mods that stop working without these. */
+    static List<String> neededBy(List<Path> jars, Path modsDir) {
+        Set<String> ids = new HashSet<>();
+        for (Path jar : jars) {
+            JsonObject m = readModJson(jar);
+            if (m != null && m.has("id")) ids.addAll(idsOf(m));
+        }
+        List<Path> others = enabledJars(modsDir).stream().filter(p -> !jars.contains(p)).toList();
         for (Path p : others) {      // another copy still provides it
             JsonObject o = readModJson(p);
             if (o != null && o.has("id")) ids.removeAll(idsOf(o));
@@ -515,20 +520,55 @@ public final class Mods {
     /** Total hits reported by the most recent {@link #search} call (for pagination). */
     public static volatile int lastTotalHits = 0;
 
-    /** Simple search (page 0, no filters). */
-    public static List<Result> search(String query) throws Exception {
-        return search(query, null, null, 0);
+    /** A project's full description and its pictures. */
+    record Page(String body, List<String> pictures) { }
+
+    static Page page(String slug) throws Exception {
+        JsonObject p = GSON.fromJson(Launcher.getString(API + "/project/" + enc(slug)), JsonObject.class);
+        List<String> pictures = new ArrayList<>();
+        if (p.has("gallery") && p.get("gallery").isJsonArray())
+            for (JsonElement e : p.getAsJsonArray("gallery")) {
+                JsonObject g = e.getAsJsonObject();
+                pictures.add(g.get(g.has("raw_url") && !g.get("raw_url").isJsonNull() ? "raw_url" : "url").getAsString());
+            }
+        return new Page(p.get("body").getAsString(), pictures);
+    }
+
+    /** Downloads the newest file of a project; Minecraft version and loader may be null for "any". */
+    static void downloadNewest(String slug, String mcVersion, String loader, Path dest) throws Exception {
+        JsonObject file = newestFile(slug, mcVersion, loader);
+        Files.deleteIfExists(dest);
+        Launcher.download(file.get("url").getAsString(), dest, file.getAsJsonObject("hashes").get("sha1").getAsString());
+    }
+
+    /** Downloads the newest version of a resource pack or shader into this folder and returns its filename. */
+    static String installPack(String slug, Path dir, String mcVersion) throws Exception {
+        JsonObject file = newestFile(slug, mcVersion, null);
+        String name = Path.of(file.get("filename").getAsString()).getFileName().toString();
+        Launcher.download(file.get("url").getAsString(), dir.resolve(name), file.getAsJsonObject("hashes").get("sha1").getAsString());
+        return name;
+    }
+
+    private static JsonObject newestFile(String slug, String mcVersion, String loader) throws Exception {
+        String url = API + "/project/" + enc(slug) + "/version?" + (loader == null ? "" : "loaders=" + enc("[\"" + loader + "\"]") + "&")
+                + (mcVersion == null ? "" : "game_versions=" + enc("[\"" + mcVersion + "\"]"));
+        JsonArray versions = GSON.fromJson(Launcher.getString(url), JsonArray.class);
+        JsonObject file = versions == null || versions.isEmpty() ? null : primaryFile(versions.get(0).getAsJsonObject());
+        if (file == null) throw new java.io.IOException("it has no version for " + (mcVersion != null ? "Minecraft " + mcVersion : "Fabric"));
+        return file;
     }
 
     /**
-     * Search Modrinth for Fabric mods. {@code category} filters by a Modrinth category tag
+     * Search Modrinth. {@code type} is mod, resourcepack, shader or modpack, and {@code mcVersion} hides what
+     * wouldn't run on it (null = any). {@code category} filters by a Modrinth category tag
      * (e.g. "optimization", "utility", "adventure"); {@code environment} is "client" or "server";
      * {@code offset} pages the results (20 per page). Nulls/blanks disable that filter.
      */
-    public static List<Result> search(String query, String category, String environment, int offset) throws Exception {
+    public static List<Result> search(String query, String type, String mcVersion, String category, String environment, int offset) throws Exception {
         List<String> groups = new ArrayList<>();
-        groups.add("[\"project_type:mod\"]");
-        groups.add("[\"categories:fabric\"]");
+        groups.add("[\"project_type:" + type + "\"]");
+        if (type.startsWith("mod")) groups.add("[\"categories:fabric\"]");
+        if (mcVersion != null) groups.add("[\"versions:" + mcVersion + "\"]");
         if (category != null && !category.isBlank())
             groups.add("[\"categories:" + category.toLowerCase() + "\"]");
         if ("client".equalsIgnoreCase(environment)) groups.add("[\"client_side:required\"]");

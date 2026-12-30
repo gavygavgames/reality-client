@@ -48,6 +48,11 @@ final class ProfilesTab {
         newProf.addActionListener(e -> app.profileWizard.newProfileWizard());
         JPanel newWrap = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
         newWrap.setOpaque(false);
+        JButton modpack = app.smallButton("+ Modpack");
+        modpack.setToolTipText("Install a modpack from Modrinth as a new profile");
+        modpack.addActionListener(e -> app.modrinthBrowser.browse(ModrinthBrowser.Type.MODPACK));
+        newWrap.add(modpack);
+        newWrap.add(Box.createHorizontalStrut(8));
         newWrap.add(newProf);
         headRow.add(newWrap, BorderLayout.EAST);
         top.add(headRow);

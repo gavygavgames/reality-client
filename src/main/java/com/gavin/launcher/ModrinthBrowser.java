@@ -23,9 +23,19 @@ final class ModrinthBrowser {
             "sodium", "lithium", "ferrite-core", "entityculling", "immediatelyfast", "modernfix"
     };
 
-    void browseModrinth() {
+    enum Type {
+        MOD("Mods", "mod", "mods", "Optimization", "Utility", "Adventure", "Library", "Decoration", "Technology"),
+        RESOURCEPACK("Resource Packs", "resourcepack", "resourcepacks", "Vanilla-like", "Simplistic", "Realistic", "Themed", "Combat", "Tweaks", "16x", "32x", "64x"),
+        SHADER("Shaders", "shader", "shaderpacks", "Vanilla-like", "Semi-realistic", "Realistic", "Fantasy", "Cartoon", "Low", "Medium", "High"),
+        MODPACK("Modpacks", "modpack", null, "Optimization", "Adventure", "Lightweight", "Multiplayer", "Quests", "Technology", "Magic");
+        final String label, id, folder;
+        final String[] categories;
+        Type(String label, String id, String folder, String... categories) { this.label = label; this.id = id; this.folder = folder; this.categories = categories; }
+    }
+
+    void browse(Type start) {
         Config.Profile p = app.config.selected();
-        JDialog d = new JDialog(app.frame, "Mod Catalog — " + p.version, true);
+        JDialog d = new JDialog(app.frame, "Browse Modrinth — " + p.name + " (" + p.version + ")", true);
         d.setSize(940, 640);
         d.setLocationRelativeTo(app.frame);
         JPanel root = new JPanel(new BorderLayout(12, 12));
@@ -33,6 +43,8 @@ final class ModrinthBrowser {
         root.setBackground(BG);
         d.setContentPane(root);
 
+        final Type[] type = {start};
+        final int[] searchNo = {0};
         final String[] query = {""};
         final String[] category = {""};
         final String[] environment = {""};
@@ -41,7 +53,7 @@ final class ModrinthBrowser {
 
         // ---- top: search + pager ----
         JTextField q = new JTextField();
-        q.putClientProperty("JTextField.placeholderText", "Search mod catalog…");
+        q.putClientProperty("JTextField.placeholderText", "Search Modrinth…");
         JButton go = app.smallButton("Search");
         JPanel searchWrap = new JPanel(new BorderLayout(8, 0));
         searchWrap.setOpaque(false);
@@ -59,7 +71,21 @@ final class ModrinthBrowser {
         top.setOpaque(false);
         top.add(searchWrap, BorderLayout.CENTER);
         top.add(pager, BorderLayout.EAST);
-        root.add(top, BorderLayout.NORTH);
+        JPanel types = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        types.setOpaque(false);
+        JButton fromFile = app.smallButton("Install from file");
+        fromFile.setToolTipText("Install a modpack file (.mrpack) from this computer");
+        fromFile.addActionListener(e -> {
+            java.io.File f = app.pickFileNative("Pick a modpack (.mrpack)", "mrpack");
+            if (f == null) return;
+            d.dispose();
+            Modpacks.installFromFile(app, f.toPath());
+        });
+        JPanel north = new JPanel(new BorderLayout(0, 10));
+        north.setOpaque(false);
+        north.add(types, BorderLayout.NORTH);
+        north.add(top, BorderLayout.CENTER);
+        root.add(north, BorderLayout.NORTH);
 
         // ---- results ----
         JPanel results = new VList();   // tracks viewport width so each row's Install button stays on-screen
@@ -77,6 +103,8 @@ final class ModrinthBrowser {
         filters.setOpaque(false);
         filters.setLayout(new BoxLayout(filters, BoxLayout.Y_AXIS));
         filters.setPreferredSize(new Dimension(172, 10));
+        Runnable buildFilters = () -> {
+        filters.removeAll();
         JLabel ftitle = new JLabel("Filters");
         ftitle.setForeground(TEXT);
         ftitle.setFont(font(DISPLAY_FAMILY, Font.BOLD, 18));
@@ -86,14 +114,17 @@ final class ModrinthBrowser {
 
         filters.add(filterHeader("Category"));
         ButtonGroup catGrp = new ButtonGroup();
-        String[][] cats = {{"All", ""}, {"Optimization", "optimization"}, {"Utility", "utility"},
-                {"Adventure", "adventure"}, {"Library", "library"}, {"Decoration", "decoration"}, {"Technology", "technology"}};
-        for (String[] c : cats) {
-            JToggleButton b = filterChip(c[0], c[1].isEmpty());
-            b.addActionListener(e -> { category[0] = c[1]; offset[0] = 0; doSearch[0].run(); });
+        List<String> cats = new java.util.ArrayList<>(List.of(type[0].categories));
+        cats.add(0, "All");
+        for (String c : cats) {
+            JToggleButton b = filterChip(c, c.equals("All"));
+            b.addActionListener(e -> { category[0] = c.equals("All") ? "" : c.toLowerCase(); offset[0] = 0; doSearch[0].run(); });
             catGrp.add(b);
             filters.add(b); filters.add(Box.createVerticalStrut(4));
         }
+        filters.revalidate();
+        filters.repaint();
+        if (type[0] != Type.MOD) return;
         filters.add(Box.createVerticalStrut(12));
         filters.add(filterHeader("Environment"));
         ButtonGroup envGrp = new ButtonGroup();
@@ -104,20 +135,41 @@ final class ModrinthBrowser {
             envGrp.add(b);
             filters.add(b); filters.add(Box.createVerticalStrut(4));
         }
+        };
         root.add(filters, BorderLayout.WEST);
+        List<JButton> typeTabs = new java.util.ArrayList<>();
+        Runnable pickType = () -> {
+            for (int i = 0; i < typeTabs.size(); i++) ((RoundButton) typeTabs.get(i)).setBase(Type.values()[i] == type[0] ? ACCENT : FIELD);
+            fromFile.setVisible(type[0] == Type.MODPACK);
+            category[0] = ""; environment[0] = ""; offset[0] = 0;
+            buildFilters.run();
+        };
+        for (Type t : Type.values()) {
+            JButton b = app.smallButton(t.label);
+            b.addActionListener(e -> { type[0] = t; pickType.run(); doSearch[0].run(); });
+            typeTabs.add(b);
+            types.add(b);
+        }
+        types.add(fromFile);
+        pickType.run();
 
         doSearch[0] = () -> {
             results.removeAll();
             results.add(app.muted("  Searching…"));
             results.revalidate(); results.repaint();
+            int no = ++searchNo[0];
+            Type t = type[0];
+            String version = t == Type.MODPACK ? null : p.version, text = query[0], cat = category[0], env = environment[0];
+            int from = offset[0];
             new Thread(() -> {
                 try {
-                    List<Mods.Result> hits = Mods.search(query[0], category[0], environment[0], offset[0]);
+                    List<Mods.Result> hits = Mods.search(text, t.id, version, cat, env, from);
                     int total = Mods.lastTotalHits;
                     SwingUtilities.invokeLater(() -> {
+                        if (no != searchNo[0]) return;      // another search was started since
                         results.removeAll();
                         if (hits.isEmpty()) results.add(app.muted("  No results."));
-                        else for (Mods.Result r : hits) { results.add(catalogRow(r, p)); results.add(Box.createVerticalStrut(4)); }
+                        else for (Mods.Result r : hits) { results.add(catalogRow(r, p, t, d)); results.add(Box.createVerticalStrut(4)); }
                         int pages = Math.max(1, (int) Math.ceil(total / 20.0));
                         int cur = offset[0] / 20 + 1;
                         pageLbl.setText("  " + cur + " / " + pages + "  ");
@@ -128,7 +180,8 @@ final class ModrinthBrowser {
                     });
                 } catch (Exception ex) {
                     SwingUtilities.invokeLater(() -> {
-                        results.removeAll(); results.add(app.muted("  Search failed: " + ex.getMessage()));
+                        if (no != searchNo[0]) return;
+                        results.removeAll(); results.add(app.muted("  Search failed: " + GameRunner.reason(ex)));
                         results.revalidate(); results.repaint();
                     });
                 }
@@ -165,8 +218,8 @@ final class ModrinthBrowser {
         return b;
     }
 
-    /** A catalog row: icon, name + author, description, downloads, and an inline green Install button. */
-    JComponent catalogRow(Mods.Result r, Config.Profile p) {
+    /** A catalog row: icon, name + author, description, downloads, and an inline green Install button. Click it for the full page. */
+    JComponent catalogRow(Mods.Result r, Config.Profile p, Type type, JDialog owner) {
         JPanel card = new JPanel(new BorderLayout(12, 0));
         card.setBackground(PANEL);
         card.setBorder(new EmptyBorder(10, 12, 10, 12));
@@ -201,6 +254,18 @@ final class ModrinthBrowser {
         txt.add(Box.createVerticalStrut(2)); txt.add(dl);
         card.add(txt, BorderLayout.CENTER);
 
+        java.awt.event.MouseAdapter open = new java.awt.event.MouseAdapter() {
+            @Override public void mouseClicked(java.awt.event.MouseEvent e) { ModPage.show(app, owner, r, installButton(r, p, type, owner)); }
+        };
+        card.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        card.setToolTipText("Click to see its page");
+        card.addMouseListener(open);
+        card.add(installButton(r, p, type, owner), BorderLayout.EAST);
+        return card;
+    }
+
+    /** The Install button, which turns into a progress bar and then "Done". */
+    private JComponent installButton(Mods.Result r, Config.Profile p, Type type, JDialog catalog) {
         JPanel ep = new JPanel(new GridBagLayout());
         ep.setOpaque(false);
         ep.setPreferredSize(new Dimension(122, 44));
@@ -220,15 +285,22 @@ final class ModrinthBrowser {
             install.setBase(FIELD); install.setForeground(MUTED);
             ep.removeAll(); ep.add(install); ep.revalidate(); ep.repaint();
         };
-        if (catalogInstalled(r.slug, p)) { markDone.run(); }
+        Path dir = type.folder == null ? null : LauncherGui.ROOT.resolve(p.gameDir).resolve(type.folder);
+        if (dir != null && catalogInstalled(r.slug, dir)) { markDone.run(); }
 
         install.addActionListener(e -> {
+            if (type == Type.MODPACK) {
+                if (!app.confirm("Install \"" + r.title + "\" as a new profile?")) return;
+                for (Window w : catalog.getOwnedWindows()) w.dispose();
+                catalog.dispose();
+                Modpacks.installFromModrinth(app, r.slug, r.title);
+                return;
+            }
             ep.removeAll(); ep.add(prog); ep.revalidate(); ep.repaint();
             new Thread(() -> {
                 try {
-                    Path dir = LauncherGui.ROOT.resolve(p.gameDir).resolve("mods");
-                    String f = Mods.installMod(r.slug, dir, p.version);
-                    Mods.ensureDependencies(dir, p.version);
+                    String f = type == Type.MOD ? Mods.installMod(r.slug, dir, p.version) : Mods.installPack(r.slug, dir, p.version);
+                    if (type == Type.MOD) Mods.ensureDependencies(dir, p.version);
                     System.out.println("installed from Modrinth: " + f);
                     SwingUtilities.invokeLater(() -> { markDone.run(); app.contentTab.refreshMods(); });
                 } catch (Exception ex) {
@@ -241,21 +313,19 @@ final class ModrinthBrowser {
             }, "modrinth-install").start();
         });
         ep.add(install);
-        card.add(ep, BorderLayout.EAST);
-        return card;
+        return ep;
     }
 
-    /** True if a mod matching this Modrinth slug is already in the profile's mods folder (enabled or disabled). */
-    boolean catalogInstalled(String slug, Config.Profile p) {
+    /** True if a file matching this Modrinth slug is already in the folder (enabled or disabled). */
+    boolean catalogInstalled(String slug, Path mods) {
         if (slug == null || slug.isBlank()) return false;
         try {
-            Path mods = LauncherGui.ROOT.resolve(p.gameDir).resolve("mods");
             if (!Files.isDirectory(mods)) return false;
             String key = slug.toLowerCase().replace("-", "").replace("_", "");
             try (Stream<Path> s = Files.list(mods)) {
                 return s.anyMatch(f -> {
                     String n = f.getFileName().toString().toLowerCase().replace("-", "").replace("_", "").replace(" ", "");
-                    return (n.endsWith(".jar") || n.endsWith(".jar.disabled")) && n.contains(key);
+                    return n.replace(".disabled", "").matches(".*\\.(jar|zip)") && n.contains(key);
                 });
             }
         } catch (Exception e) { return false; }
