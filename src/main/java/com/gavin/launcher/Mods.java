@@ -47,7 +47,7 @@ public final class Mods {
             queue.add("fabric-api");                   // always
             queue.addAll(needed);
 
-            Set<String> handled = new HashSet<>();
+            Set<String> handled = new HashSet<>(), nested = null;
             while (!queue.isEmpty()) {
                 String raw = queue.poll();
                 String id = normalize(raw);
@@ -57,6 +57,9 @@ public final class Mods {
                 // fabric-api jar we always ensure — never separate Modrinth projects. Skipping them
                 // avoids ~a dozen failing API lookups on every launch.
                 if (id.startsWith("fabric-") && !id.equals("fabric-api")) continue;
+
+                if (nested == null) nested = allNestedIds(modsDir);
+                if (nested.contains(id)) continue;     // packed inside another mod
 
                 Resolved r = resolve(id, mcVersion);
                 if (r == null) {
@@ -320,6 +323,14 @@ public final class Mods {
         ids.add(mod.get("id").getAsString());
         if (mod.has("provides") && mod.get("provides").isJsonArray())
             for (JsonElement e : mod.getAsJsonArray("provides")) ids.add(e.getAsString());
+        return ids;
+    }
+
+    private static Set<String> allNestedIds(Path modsDir) throws Exception {
+        List<Path> jars;
+        try (Stream<Path> s = Files.list(modsDir)) { jars = s.filter(p -> p.getFileName().toString().endsWith(".jar")).toList(); }
+        Set<String> ids = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        jars.parallelStream().forEach(j -> nestedIds(j).forEach(id -> ids.add(id.toLowerCase())));
         return ids;
     }
 

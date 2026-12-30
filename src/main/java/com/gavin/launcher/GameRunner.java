@@ -130,7 +130,9 @@ final class GameRunner {
                     if (app.config.minimizeOnPlay && app.frame != null) app.frame.setState(Frame.ICONIFIED);
                 });
                 long startedAt = System.currentTimeMillis();
+                Launcher.CHECKED.save();
                 int code = Launcher.launch(v, p.version, fs.name, gameDir, p.ramMb, fabric, fs, p.name); // blocks until it closes
+                if (code != 0 && !stopping.contains(p.name)) Launcher.CHECKED.forget();   // check every file again next time
                 if (!checkCrash(gameDir, startedAt) && code != 0 && !stopping.contains(p.name)) {
                     SwingUtilities.invokeLater(() -> {
                         if (app.confirm("Minecraft (" + p.name + ") closed because of a problem (code " + code + ").\n"

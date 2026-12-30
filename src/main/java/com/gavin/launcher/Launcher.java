@@ -24,7 +24,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.ZipEntry;
-import java.util.zip.ZipInputStream;
 
 /**
  * GavinLauncher -- Milestone 1: a minimal Minecraft launcher.
@@ -58,6 +57,9 @@ public final class Launcher {
     private static final Path LIBRARIES = ROOT.resolve("libraries");
     private static final Path ASSETS = ROOT.resolve("assets");
     private static final Path NATIVES = ROOT.resolve("natives");
+
+    /** Files that already passed the full check, so Play doesn't have to read every game file again. */
+    static final CheckedFiles CHECKED = new CheckedFiles(ROOT.resolve("checked-files.txt"));
 
     private static final String OS = detectOs();
     private static final String ARCH = detectArch();
@@ -310,11 +312,12 @@ public final class Launcher {
     static JsonObject install(String version) throws Exception {
         System.out.println("== Installing " + version + " ==");
         JsonObject manifest = GSON.fromJson(getString(MANIFEST), JsonObject.class);
-        String versionUrl = null;
+        String versionUrl = null, versionSha1 = null;
         for (JsonElement e : manifest.getAsJsonArray("versions")) {
             JsonObject v = e.getAsJsonObject();
             if (v.get("id").getAsString().equals(version)) {
                 versionUrl = v.get("url").getAsString();
+                versionSha1 = v.has("sha1") ? v.get("sha1").getAsString() : null;
                 break;
             }
         }
@@ -323,9 +326,9 @@ public final class Launcher {
         Path versionDir = VERSIONS.resolve(version);
         Files.createDirectories(versionDir);
         Path versionJsonPath = versionDir.resolve(version + ".json");
-        byte[] versionJsonBytes = getBytes(versionUrl);
-        Files.write(versionJsonPath, versionJsonBytes);
-        JsonObject v = GSON.fromJson(new String(versionJsonBytes, StandardCharsets.UTF_8), JsonObject.class);
+        if (versionSha1 == null) Files.write(versionJsonPath, getBytes(versionUrl));
+        else download(versionUrl, versionJsonPath, versionSha1);
+        JsonObject v = GSON.fromJson(Files.readString(versionJsonPath), JsonObject.class);
         installFiles(v, version);
         System.out.println("== " + version + " installed ==");
         return v;
@@ -353,6 +356,7 @@ public final class Launcher {
 
         // 3) assets
         installAssets(v);
+        CHECKED.save();
     }
 
     /** Returns true if this library applies to our OS (so it belongs on the classpath). */
@@ -397,14 +401,14 @@ public final class Launcher {
     private static void extractNatives(Path jar, String version) throws Exception {
         Path out = NATIVES.resolve(version);
         Files.createDirectories(out);
-        try (ZipInputStream zip = new ZipInputStream(Files.newInputStream(jar))) {
-            ZipEntry entry;
-            while ((entry = zip.getNextEntry()) != null) {
+        try (var zip = new java.util.zip.ZipFile(jar.toFile())) {
+            for (ZipEntry entry : java.util.Collections.list(zip.entries())) {
                 String n = entry.getName();
                 if (entry.isDirectory() || n.startsWith("META-INF")) continue;
                 if (n.endsWith(".dll") || n.endsWith(".so") || n.endsWith(".dylib")) {
                     Path target = out.resolve(Path.of(n).getFileName().toString());
-                    Files.write(target, zip.readAllBytes());
+                    if (Files.exists(target) && Files.size(target) == entry.getSize()) continue;   // unpacked before
+                    try (InputStream in = zip.getInputStream(entry)) { Files.write(target, in.readAllBytes()); }
                 }
             }
         }
@@ -434,7 +438,7 @@ public final class Launcher {
                     catch (Exception ex) { if (attempt == 2) failed.add(hash + " (" + ex.getMessage() + ")"); }
                 }
                 int d = done.incrementAndGet();
-                progress("Assets", d, total);
+                if (d % 50 == 0 || d == total) progress("Assets", d, total);
                 if (d % 250 == 0 || d == total) System.out.println("    assets " + d + "/" + total);
             });
         }
@@ -691,7 +695,7 @@ public final class Launcher {
 
     /** Downloads url to dest unless dest already exists with the right SHA-1. */
     static void download(String url, Path dest, String sha1) throws Exception {
-        if (Files.exists(dest) && (sha1 == null || sha1.equals(sha1(dest)))) return;
+        if (Files.exists(dest) && (sha1 == null || CHECKED.isGood(dest, sha1))) return;
         Files.createDirectories(dest.getParent());
         byte[] data = getBytes(url);
         Path part = Files.createTempFile(dest.getParent(), "download", ".part");
@@ -700,6 +704,7 @@ public final class Launcher {
             if (sha1 != null && !sha1.equals(sha1(part)))
                 throw new java.io.IOException("a download was damaged: " + dest.getFileName());
             Files.move(part, dest, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            if (sha1 != null) CHECKED.add(dest, sha1);
         } finally {
             Files.deleteIfExists(part);
         }
