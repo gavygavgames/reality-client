@@ -66,6 +66,9 @@ public final class Config {
         public int port = 25565;           // the port the server listens on
         public String bindIp = "";         // address to bind to; "" = all networks (the usual choice)
         public boolean tunnel = false;     // expose worldwide via a playit.gg tunnel
+        public boolean backups = true;     // every 6 hours while it runs, and when it stops
+        public boolean autoRestart = true; // start again after a crash, 3 times at most
+        public String publicAddress = "";  // what friends outside your network type in
         public String folder;              // folder under run/server; stays the same when the server is renamed
         public Server() { }
         public Server(String name, String version, String loader, int ramMb) {
@@ -210,6 +213,7 @@ public final class Config {
             catch (java.nio.file.InvalidPathException bad) { p.gameDir = null; }   // made by 2.3 or older from a name like "PvP: 1"
             if (p.gameDir == null || p.gameDir.isBlank()) p.gameDir = freeGameDir(p.name, false);
         }
+        for (Server s : servers) if (s.publicAddress == null) s.publicAddress = "";
         for (Server s : servers) if (s.folder == null || s.folder.isBlank()) {
             String old = s.name.replaceAll("[^a-zA-Z0-9-_ ]", "_").trim();   // where 2.3 and older kept it
             s.folder = old.isEmpty() ? "server" : old;

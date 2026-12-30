@@ -45,7 +45,11 @@ final class WorldBackups {
 
     /** This world's backups, newest first. */
     static List<Path> list(Path gameDir, String world) {
-        Path dir = folder(gameDir).resolve(world);
+        return zips(folder(gameDir).resolve(world));
+    }
+
+    /** The backups in this folder, newest first. */
+    static List<Path> zips(Path dir) {
         if (!Files.isDirectory(dir)) return List.of();
         try (Stream<Path> s = Files.list(dir)) {
             return s.filter(p -> p.getFileName().toString().endsWith(".zip")).sorted(Comparator.reverseOrder()).toList();
@@ -78,7 +82,7 @@ final class WorldBackups {
             FileTime played = Files.getLastModifiedTime(world.resolve("level.dat"));
             if (recentOnly && played.toMillis() < System.currentTimeMillis() - RECENT_MS) return;
             List<Path> have = list(gameDir, world.getFileName().toString());
-            if (!have.isEmpty() && Math.abs(Files.getLastModifiedTime(have.get(0)).toMillis() - played.toMillis()) < 2000) return;
+            if (!changedSince(world, have)) return;
             if (inUse(world)) return;
             System.out.println("  backing up world " + world.getFileName());
             backup(gameDir, world);
@@ -98,8 +102,20 @@ final class WorldBackups {
 
     static synchronized Path backup(Path gameDir, Path world) throws IOException {
         if (inUse(world)) throw new IOException("the world is open. Close Minecraft first");
+        return zip(world, folder(gameDir).resolve(world.getFileName().toString()), KEEP);
+    }
+
+    /** Where a hosted server's backups are. */
+    static Path serverFolder(Config.Server s) { return ROOT.resolve("server-" + Config.safeFolder(s.folder)); }
+
+    static boolean changedSince(Path world, List<Path> backups) throws IOException {
+        return backups.isEmpty() || Math.abs(Files.getLastModifiedTime(backups.get(0)).toMillis()
+                - Files.getLastModifiedTime(world.resolve("level.dat")).toMillis()) >= 2000;
+    }
+
+    /** Zips a world into this folder and keeps the newest ones. A running server must have saving switched off. */
+    static synchronized Path zip(Path world, Path dir, int keep) throws IOException {
         FileTime played = Files.getLastModifiedTime(world.resolve("level.dat"));
-        Path dir = folder(gameDir).resolve(world.getFileName().toString());
         Files.createDirectories(dir);
         if (Files.getFileStore(dir).getUsableSpace() < LauncherGui.dirSize(world) + SPARE_BYTES)
             throw new IOException("the disk is almost full");
@@ -125,15 +141,19 @@ final class WorldBackups {
         } finally {
             Files.deleteIfExists(part);
         }
-        List<Path> all = list(gameDir, world.getFileName().toString());
-        for (Path old : all.subList(Math.min(KEEP, all.size()), all.size())) Files.deleteIfExists(old);
+        List<Path> all = zips(dir);
+        for (Path old : all.subList(Math.min(keep, all.size()), all.size())) Files.deleteIfExists(old);
         return zip;
     }
 
     /** Puts a backup back. The world as it is now goes to the Recycle Bin, only after the backup unpacked fine. */
     static synchronized void restore(Path gameDir, String world, Path zip) throws IOException {
-        Path target = gameDir.resolve("saves").resolve(world), fresh = gameDir.resolve("saves").resolve(".restoring");
-        if (Files.exists(target) && inUse(target)) throw new IOException("the world is open. Close Minecraft first");
+        restoreTo(gameDir.resolve("saves").resolve(world), zip);
+    }
+
+    static synchronized void restoreTo(Path target, Path zip) throws IOException {
+        Path fresh = target.resolveSibling(".restoring");
+        if (Files.exists(target) && inUse(target)) throw new IOException("the world is open. Close it first");
         LauncherGui.deleteRecursively(fresh);
         Files.createDirectories(fresh);
         try (ZipFile zf = new ZipFile(zip.toFile())) {
