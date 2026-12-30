@@ -99,6 +99,7 @@ final class ProfileWizard {
         if (app.profilesRunning.contains(p.name)) { app.info("Close Minecraft (" + p.name + ") first."); return; }
         Path modsDir = app.contentTab.modsDir();
         new Thread(() -> {
+            app.contentTab.savePoint("Before adding Reality Mods");
             int n = installRealityMods(modsDir, p.version);
             try { Mods.ensureDependencies(modsDir, p.version); } catch (Exception ignored) { }
             SwingUtilities.invokeLater(() -> {
@@ -120,6 +121,7 @@ final class ProfileWizard {
         app.log.append("\n== Optimizing " + p.name + " (adding performance mods) ==\n");
         new Thread(() -> {
             int n;
+            app.contentTab.savePoint("Before Optimize");
             try { n = Mods.installOptimizationPack(modsDir, p.version); }
             catch (Exception ex) { n = -1; System.out.println("  !! " + ex.getMessage()); }
             final int added = n;

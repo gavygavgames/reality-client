@@ -199,6 +199,7 @@ public final class LauncherGui {
             SwingUtilities.invokeLater(contentTab::refreshMods);
         }, "share-folders").start();
         new Thread(() -> Fabric.saveMissingProfiles(config), "save-fabric").start();
+        if (config.backupWorlds) backupAllWorlds();
     }
 
     /** On startup, check GitHub Releases; if a newer build exists, reveal the Update button. */
@@ -214,6 +215,19 @@ public final class LauncherGui {
                 }
             });
         }, "update-check").start();
+    }
+
+    /** Quietly backs up worlds that changed since their last backup, so Play rarely has to wait for one. */
+    private void backupAllWorlds() {
+        Thread t = new Thread(() -> {
+            for (Config.Profile p : List.copyOf(config.profiles)) {
+                if (profilesRunning.contains(p.name)) continue;
+                try { WorldBackups.backupChanged(ROOT.resolve(p.gameDir), false); } catch (InterruptedException e) { return; }
+            }
+        }, "world-backups");
+        t.setPriority(Thread.MIN_PRIORITY);
+        t.setDaemon(true);
+        t.start();
     }
 
     interface LastStep { void run() throws Exception; }

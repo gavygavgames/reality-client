@@ -76,6 +76,9 @@ final class ContentTab {
         JButton realityBtn = new RoundButton("+ Reality Mods", ACCENT);
         realityBtn.setFont(font(UI_FAMILY, Font.BOLD, 13));
         JButton updateAll = app.smallButton("Update All");
+        JButton undoUpdate = app.smallButton("Undo update");
+        undoUpdate.setToolTipText("Puts back the mods the last update replaced");
+        undoUpdate.addActionListener(e -> undoUpdate());
         JButton add = app.smallButton("Add");
         JButton browse = app.smallButton("Browse Modrinth");
         JButton optimize = app.smallButton("Optimize");
@@ -88,7 +91,7 @@ final class ContentTab {
         JButton folders = app.smallButton("Open folder");
         folders.setToolTipText("Opens File Explorer at the folder for the tab you're on");
         folders.addActionListener(e -> openFolderForTab());
-        row2.add(realityBtn); row2.add(add); row2.add(browse); row2.add(optimize); row2.add(updateAll); row2.add(folders);
+        row2.add(realityBtn); row2.add(add); row2.add(browse); row2.add(optimize); row2.add(updateAll); row2.add(undoUpdate); row2.add(folders);
 
         JPanel north = new JPanel();
         north.setOpaque(false);
@@ -401,6 +404,7 @@ final class ContentTab {
         Path dir = modsDir();
         new Thread(() -> {
             try {
+                savePoint("Before updating " + it.name);
                 Mods.UpdateResult r = Mods.updateMods(List.of(it.file), dir, p.version).get(it.file);
                 if (r.state() == Mods.UpdateState.UPDATED) Mods.ensureDependencies(dir, p.version);
                 SwingUtilities.invokeLater(() -> {
@@ -419,6 +423,28 @@ final class ContentTab {
         }, "update-one").start();
     }
 
+    /** Remembers the active profile's mods and settings before a big change. */
+    void savePoint(String label) {
+        try { ProfileSnapshots.take(app.gameDir(), label); }
+        catch (Exception ex) { System.out.println("  (couldn't make a save point: " + ex.getMessage() + ")"); }
+    }
+
+    void undoUpdate() {
+        Config.Profile p = app.config.selected();
+        Path dir = modsDir();
+        int n = Mods.undoableUpdates(dir);
+        if (n == 0) { app.info("There is no mod update to undo in " + p.name + "."); return; }
+        if (gameOpen(p) || !app.confirm("Undo the last mod update in " + p.name + "?\n" + n + " mod" + (n == 1 ? " goes" : "s go")
+                + " back to the version from before.")) return;
+        new Thread(() -> {
+            String done;
+            try { int back = Mods.undoLastUpdate(dir); done = "Put back the old version of " + back + " mod" + (back == 1 ? "" : "s") + "."; }
+            catch (Exception ex) { done = "Couldn't undo everything: " + ex.getMessage() + "."; }
+            String msg = done;
+            SwingUtilities.invokeLater(() -> { refreshMods(); app.info(msg); });
+        }, "undo-update").start();
+    }
+
     void updateAllMods() {
         Config.Profile p = app.config.selected();
         if (gameOpen(p)) return;
@@ -428,6 +454,7 @@ final class ContentTab {
         List<CItem> mods = new ArrayList<>();
         for (CItem it : scanContent()) if (it.kind == Kind.MOD) mods.add(it);
         new Thread(() -> {
+            savePoint("Before Update All");
             String summary = updateAll(mods, dir, p.version);
             SwingUtilities.invokeLater(() -> { app.info(summary); refreshMods(); });
         }, "update-all").start();

@@ -41,7 +41,10 @@ final class WorldsTab {
         JButton refreshB = app.smallButton("Refresh");
         open.addActionListener(e -> app.openSub("saves"));
         refreshB.addActionListener(e -> refreshWorlds());
-        toolbar.add(open); toolbar.add(refreshB);
+        JButton allBackups = app.smallButton("All backups");
+        allBackups.setToolTipText("Also has worlds you deleted");
+        allBackups.addActionListener(e -> backupsDialog(null));
+        toolbar.add(allBackups); toolbar.add(open); toolbar.add(refreshB);
         controls.add(toolbar, BorderLayout.EAST);
 
         JPanel north = new JPanel(new BorderLayout());
@@ -92,6 +95,52 @@ final class WorldsTab {
         worldListHost.repaint();
     }
 
+    private record Backup(String world, Path zip) { }
+
+    /** Lists the backups of one world (or of every world, when null) to put one back or make a new one. */
+    void backupsDialog(String onlyWorld) {
+        Config.Profile p = app.config.selected();
+        Path dir = app.gameDir();
+        List<Backup> all = new ArrayList<>();
+        for (String w : onlyWorld != null ? List.of(onlyWorld) : WorldBackups.worlds(dir))
+            for (Path z : WorldBackups.list(dir, w)) all.add(new Backup(w, z));
+        JList<String> list = new JList<>(all.stream().map(b -> b.world + "   " + backupTime(b.zip) + "   "
+                + LauncherGui.humanSize(LauncherGui.dirSize(b.zip))).toArray(String[]::new));
+        list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        if (!all.isEmpty()) list.setSelectedIndex(0);
+        JScrollPane sc = new JScrollPane(all.isEmpty() ? new JLabel("  No backups yet.") : list);
+        sc.setPreferredSize(new Dimension(520, 220));
+        JPanel form = new JPanel(new BorderLayout(0, 8));
+        form.add(new JLabel("<html>Worlds are backed up after you play. The last " + WorldBackups.KEEP
+                + " of each world are kept.<br>Putting one back moves the world you have now to the Recycle Bin.</html>"), BorderLayout.NORTH);
+        form.add(sc, BorderLayout.CENTER);
+        List<Object> options = new ArrayList<>();
+        if (!all.isEmpty()) options.add("Put back");
+        if (onlyWorld != null) options.add("Back up now");
+        options.add("Close");
+        JOptionPane pane = new JOptionPane(form, JOptionPane.PLAIN_MESSAGE, JOptionPane.DEFAULT_OPTION, null, options.toArray(), "Close");
+        app.showTop(pane, onlyWorld == null ? "World backups" : "Backups of " + onlyWorld);
+        boolean putBack = "Put back".equals(pane.getValue()), now = "Back up now".equals(pane.getValue());
+        if (!putBack && !now) return;
+        if (app.profilesRunning.contains(p.name)) { app.info("Close Minecraft (" + p.name + ") first."); return; }
+        if (putBack && list.getSelectedIndex() < 0) { app.info("Pick a backup first."); return; }
+        Backup pick = putBack ? all.get(list.getSelectedIndex()) : null;
+        new Thread(() -> {
+            String msg;
+            try {
+                if (putBack) { WorldBackups.restore(dir, pick.world, pick.zip); msg = "\"" + pick.world + "\" is back to " + backupTime(pick.zip) + "."; }
+                else { WorldBackups.backup(dir, dir.resolve("saves").resolve(onlyWorld)); msg = "Backed up \"" + onlyWorld + "\"."; }
+            } catch (Exception ex) { msg = "That didn't work: " + ex.getMessage() + "."; }
+            String done = msg;
+            SwingUtilities.invokeLater(() -> { refreshWorlds(); app.info(done); });
+        }, "world-backup").start();
+    }
+
+    /** When the world in this backup was last played. */
+    private static String backupTime(Path zip) {
+        return new java.text.SimpleDateFormat("MMM d, h:mm a").format(new java.util.Date(LauncherGui.modMs(zip)));
+    }
+
     JComponent worldRow(Path world) {
         String name = world.getFileName().toString();
         Path levelDat = world.resolve("level.dat");
@@ -131,17 +180,19 @@ final class WorldsTab {
         open.addActionListener(e -> {
             app.openFolderPath(world);
         });
+        JButton backups = app.smallButton("Backups");
+        backups.addActionListener(e -> backupsDialog(name));
         JButton delete = app.smallButton("Delete");
         delete.addActionListener(e -> {
             int r = JOptionPane.showConfirmDialog(app.frame,
-                    "Permanently delete the world \"" + name + "\"?\nThis cannot be undone.",
+                    "Delete the world \"" + name + "\"?\nIt goes to the Recycle Bin.",
                     "Delete world", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
             if (r != JOptionPane.YES_OPTION) return;
-            try { LauncherGui.deleteRecursively(world); } catch (Exception ex) { app.info("Couldn't delete: " + ex.getMessage()); }
+            try { Trash.move(world); } catch (Exception ex) { app.info("Couldn't delete: " + ex.getMessage()); }
             refreshWorlds();
         });
         JPanel btns = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        btns.setOpaque(false); btns.add(open); btns.add(delete);
+        btns.setOpaque(false); btns.add(open); btns.add(backups); btns.add(delete);
         cardP.add(btns, BorderLayout.EAST);
         return cardP;
     }
