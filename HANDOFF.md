@@ -1,6 +1,6 @@
 # Reality Client — Project Handoff
 
-Last updated: 2026-12-17. Owner: Gavin (gavygavgames). This doc hands the project to another agent: what it is, how to build/ship it, what's done, and what's left.
+Last updated: 2026-12-18. Owner: Gavin (gavygavgames). This doc hands the project to another agent: what it is, how to build/ship it, what's done, and what's left.
 
 ## Working style (read first)
 - **Keep replies short.** No long summary reports after work.
@@ -16,7 +16,7 @@ Last updated: 2026-12-17. Owner: Gavin (gavygavgames). This doc hands the projec
 
 - **Launcher**: Java 25 / Swing app (`LauncherGui.java` plus one file per screen, see section 3), FlatLaf look-and-feel, gson config. Dawn/Feather-style UI. Launches vanilla + Fabric, manages profiles/servers/cosmetics, has a GitHub auto-updater.
 - **Repo**: https://github.com/gavygavgames/reality-client (PUBLIC — release assets are public; Gavin has consented to publishing releases).
-- **Current released version: 2.2** (latest GitHub release).
+- **Current released version: 2.2** (latest GitHub release). Code on main is 2.3 (shared folders, Open folder fixes), built and installed locally on 2026-12-18, not yet released on GitHub.
 - **Target MC versions for mods**: 26.1.2, 26.2, 26.3. **Servers in the launcher are locked to 26.3 only** (client uses ViaVersion to join).
 
 ### Key local paths
@@ -126,8 +126,11 @@ Screens reach shared things through `app.` (for example `app.config`, `app.info(
 
 - **Auth**: browser email-picker MS sign-in (auth-code + PKCE, `prompt=select_account`). Auto-skips Dawn's Feather on launch. Dawn profiles imported (shared gameDirs, not copied). Token stored in `run\`.
 - **Auto-updater** (`Updater.java`): GETs `/releases/latest`, strips leading v, numeric `isNewer(tag, VERSION)`, requires a `.exe` asset. Shows "Update to X" button → downloads + runs installer + `System.exit(0)`.
-- **Profiles tab**: create/edit profiles, per-version Java override, custom banner image, "Open folder" button → `run\profiles` (was wrongly opening `run\run\profiles` before 2.3).
-- **Servers tab**: locked to 26.3, unlimited servers (hosted on user's PC), "Open folder" button → `run\server`.
+- **Profiles tab**: create/edit profiles, per-version Java override, custom banner image, "Open folder" button → the highlighted profile's own game folder (Dawn-based profiles point into `%APPDATA%\.dawn\profiles\...`, so they are not under `run\profiles`). Before 2.3 it opened an empty `run\run\profiles`.
+  - Profiles toolbar "Open folder" opens `run\profiles`, which lists EVERY profile: `SharedFolders.linkProfileShortcuts` makes a junction `run\profiles\<name>` for each profile whose folder lives elsewhere (Dawn imports, `%APPDATA%\.dawn\profiles\...\.minecraft`), and removes junctions for deleted profiles (links only, never real folders). Runs at startup and on each click.
+  - Each profile card (list + grid) has a folder icon button that opens that profile's real game folder. (Clicking a card itself jumps to the Content screen, so "highlight then click" never worked.)
+- **Servers tab**: locked to 26.3, unlimited servers (hosted on user's PC), "Open folder" button → `run\server`. Each server's folder is `run\server\<name>`.
+  - Bug in 2.2 and older: Profiles + Servers "Open folder" and `serverDir()` used `ROOT.resolve("run/...")` = `run\run\...`, so the buttons opened an empty folder and servers were saved in `run\run\server\<name>`. Fixed; on startup `SharedFolders.fixNestedRun()` moves old `run\run\server\*` to `run\server\` and deletes `run\run` only if no files are left. `ROOT` is already `run` — never put "run" in a path passed to `ROOT.resolve`.
 - **Content tab**: add mods (.jar), resource packs / shaders (.zip), drag-and-drop.
   - "Open folder" button opens File Explorer right at the folder for the tab you're on (Mods tab -> mods, Resource Packs -> resourcepacks, Shaders -> shaderpacks, All/Disabled -> whole profile folder). No menu (user asked for it to just open Explorer).
 - **Opening folders**: every "Open folder" / "Open" button goes through `LauncherGui.openFolderPath(path)`, which creates the folder and on Windows runs `explorer.exe <path>` (Desktop.open elsewhere). Use that helper for any new folder button.
@@ -140,6 +143,7 @@ Screens reach shared things through `app.` (for example `app.config`, `app.info(
   - Reality **cape**: PNG / animated GIF / WebP; enable/disable toggle (moves files to `.off`); official-vs-custom option.
   - Reality **skin**: PNG / animated GIF / WebP, 64×64 or 64×32; installed to every profile's `config\reality-skin.(png|gif)`.
   - Menu background + official avatar skin pickers.
+  - **Official capes**: lists the Mojang capes the signed-in account owns (`Auth.listCapes`) and equips one account-wide (`Auth.setActiveCape`, PUT `/minecraft/profile/capes/active`).
 - **File pickers (as of 2.2)**: all use the **native Windows Explorer dialog** (`java.awt.FileDialog`) via `pickFilesNative/pickFileNative` helpers. WebP accepted and auto-converted to PNG on import via `writeStaticPng(...)` (Minecraft only reads PNG; the twelvemonkeys imageio-webp plugin is bundled and already decodes webp mod icons).
   - **Gotcha fixed in 2.2**: never call `fd.setFile("*.png;*.gif")` — the native Windows dialog treats it as a literal pattern and hides ALL files (shows only folders). FilenameFilter is honored on macOS/Linux, ignored on Windows, so we validate extension after the pick.
 

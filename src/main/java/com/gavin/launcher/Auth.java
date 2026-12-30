@@ -51,6 +51,37 @@ public final class Auth {
 
     public interface Progress { void say(String msg); }
 
+    // ------------------------------------------------------------- official capes
+
+    /** All capes the account owns, from the Mojang profile: [{id, alias, state, url}]. */
+    public static com.google.gson.JsonArray listCapes(String mcToken) throws Exception {
+        HttpResponse<String> r = HTTP.send(
+                HttpRequest.newBuilder(URI.create("https://api.minecraftservices.com/minecraft/profile"))
+                        .header("Authorization", "Bearer " + mcToken).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+        if (r.statusCode() / 100 != 2) {
+            throw new RuntimeException("HTTP " + r.statusCode() + " fetching capes");
+        }
+        JsonObject p = GSON.fromJson(r.body(), JsonObject.class);
+        return p.has("capes") ? p.getAsJsonArray("capes") : new com.google.gson.JsonArray();
+    }
+
+    /** Equips one of the account's own capes account-wide (what minecraft.net does). */
+    public static void setActiveCape(String mcToken, String capeId) throws Exception {
+        JsonObject body = new JsonObject();
+        body.addProperty("capeId", capeId);
+        HttpRequest req = HttpRequest.newBuilder(
+                        URI.create("https://api.minecraftservices.com/minecraft/profile/capes/active"))
+                .header("Authorization", "Bearer " + mcToken)
+                .header("Content-Type", "application/json")
+                .PUT(HttpRequest.BodyPublishers.ofString(GSON.toJson(body)))
+                .build();
+        HttpResponse<String> r = HTTP.send(req, HttpResponse.BodyHandlers.ofString());
+        if (r.statusCode() / 100 != 2) {
+            throw new RuntimeException("HTTP " + r.statusCode() + " equipping cape");
+        }
+    }
+
     // ------------------------------------------------------------- step 1: device code
 
     public static DeviceCode startDeviceCode(String clientId) throws Exception {

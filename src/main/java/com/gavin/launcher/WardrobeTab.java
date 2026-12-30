@@ -92,6 +92,72 @@ final class WardrobeTab {
         root.add(capeToggle);
         root.add(app.muted("Off = your official Minecraft cape shows instead. On = your custom PNG/GIF cape. Rejoin to apply."));
 
+        // ---- Official Minecraft capes: list what the account owns, equip one account-wide ----
+        root.add(Box.createVerticalStrut(18));
+        root.add(app.heading("Official capes", "Pick which Minecraft cape is active on your account (everyone sees this)."));
+        JComboBox<String> officialCapeBox = new JComboBox<>();
+        java.util.ArrayList<String> officialCapeIds = new java.util.ArrayList<>();
+        JLabel officialCapeStatus = app.muted("");
+        JPanel officialCapeRow = app.row();
+        JButton loadCapes = app.smallButton("Show my official capes…");
+        JButton wearCape = app.smallButton("Make active");
+        officialCapeRow.add(officialCapeBox); officialCapeRow.add(loadCapes); officialCapeRow.add(wearCape); officialCapeRow.add(officialCapeStatus);
+        root.add(officialCapeRow);
+
+        loadCapes.addActionListener(e -> new Thread(() -> {
+            try {
+                Config.Account acct = app.config.findAccount(app.config.activeAccount);
+                if (acct == null) {
+                    SwingUtilities.invokeLater(() -> officialCapeStatus.setText("Sign in first."));
+                    return;
+                }
+                Auth.Session s = Auth.refresh(app.clientId(), acct.refreshToken, m -> System.out.println("  " + m));
+                com.google.gson.JsonArray capes = Auth.listCapes(s.accessToken);
+                SwingUtilities.invokeLater(() -> {
+                    officialCapeIds.clear();
+                    ((DefaultComboBoxModel<String>) officialCapeBox.getModel()).removeAllElements();
+                    for (var el : capes) {
+                        com.google.gson.JsonObject c = el.getAsJsonObject();
+                        String alias = c.has("alias") && !c.get("alias").isJsonNull()
+                                ? c.get("alias").getAsString() : c.get("id").getAsString();
+                        boolean active = c.has("state") && "ACTIVE".equalsIgnoreCase(c.get("state").getAsString());
+                        ((DefaultComboBoxModel<String>) officialCapeBox.getModel()).addElement(active ? alias + "   (worn)" : alias);
+                        officialCapeIds.add(c.get("id").getAsString());
+                    }
+                    officialCapeStatus.setText(capes.size() + " owned");
+                });
+            } catch (Exception ex) {
+                SwingUtilities.invokeLater(() -> officialCapeStatus.setText("Failed: " + ex.getMessage()));
+            }
+        }, "official-capes").start());
+
+        wearCape.addActionListener(e -> {
+            int sel = officialCapeBox.getSelectedIndex();
+            if (sel < 0 || sel >= officialCapeIds.size()) {
+                officialCapeStatus.setText("Load your capes first.");
+                return;
+            }
+            String capeId = officialCapeIds.get(sel);
+            officialCapeStatus.setText("Equipping…");
+            new Thread(() -> {
+                try {
+                    Config.Account acct = app.config.findAccount(app.config.activeAccount);
+                    if (acct == null) {
+                        SwingUtilities.invokeLater(() -> officialCapeStatus.setText("Sign in first."));
+                        return;
+                    }
+                    Auth.Session s = Auth.refresh(app.clientId(), acct.refreshToken, m -> System.out.println("  " + m));
+                    Auth.setActiveCape(s.accessToken, capeId);
+                    SwingUtilities.invokeLater(() -> {
+                        officialCapeStatus.setText("Equipped — rejoin to see it in game.");
+                        loadCapes.doClick();
+                    });
+                } catch (Exception ex) {
+                    SwingUtilities.invokeLater(() -> officialCapeStatus.setText("Failed: " + ex.getMessage()));
+                }
+            }, "official-capes-wear").start();
+        });
+
         refreshAvatar();   // fill the skin preview
 
         JScrollPane sp = new JScrollPane(root);

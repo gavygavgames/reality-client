@@ -92,6 +92,11 @@ final class GlyphIcon implements Icon {
                     for (int j = 0; j < 3; j++)
                         if (((i + j) & 1) == 0) g2.fillRect(ox + i*cell, oy + j*cell, cell, cell);
             }
+            case "folder" -> {
+                // a file folder: tab on top-left + body
+                g2.fillRoundRect((int)(s*0.08), (int)(s*0.18), (int)(s*0.38), (int)(s*0.20), 4, 4);
+                g2.fillRoundRect((int)(s*0.08), (int)(s*0.28), (int)(s*0.84), (int)(s*0.58), 5, 5);
+            }
             case "worlds" -> {
                 // a globe
                 int r = (int)(s*0.36), cx = s/2, cy = s/2;
