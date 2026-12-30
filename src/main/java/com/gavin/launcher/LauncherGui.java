@@ -739,6 +739,17 @@ public final class LauncherGui {
         return cardP;
     }
 
+    /** The most memory a game or server may get: what this computer has, minus 2 GB for everything else. */
+    static final int MAX_RAM_GB = maxRamGb();
+    private static int maxRamGb() {
+        try {
+            long bytes = ((com.sun.management.OperatingSystemMXBean) java.lang.management.ManagementFactory.getOperatingSystemMXBean()).getTotalMemorySize();
+            return (int) Math.max(2, Math.min(32, Math.round(bytes / (double) (1L << 30)) - 2));
+        } catch (Throwable unknown) { return 16; }
+    }
+
+    static JSlider ramSlider(int gb) { return new JSlider(1, MAX_RAM_GB, Math.max(1, Math.min(MAX_RAM_GB, gb))); }
+
     static long modMs(Path p) {
         try { return Files.getLastModifiedTime(p).toMillis(); } catch (Exception e) { return 0; }
     }

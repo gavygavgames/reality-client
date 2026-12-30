@@ -14,7 +14,30 @@ import static com.gavin.launcher.Theme.*;
 /** Starting and stopping the game for a profile, and showing crash reports. */
 final class GameRunner {
     final LauncherGui app;
-    GameRunner(LauncherGui app) { this.app = app; }
+    GameRunner(LauncherGui app) {
+        this.app = app;
+        new javax.swing.Timer(MINUTE, e -> countPlaytime()).start();
+    }
+
+    private static final int MINUTE = 60_000;
+
+    /** Counted every minute instead of at the end, so it isn't lost when the launcher closes with the game. */
+    private void countPlaytime() {
+        boolean any = false;
+        for (Config.Profile p : app.config.profiles) if (Launcher.isRunning(p.name)) { p.playedMs += MINUTE; any = true; }
+        if (any) app.config.save();
+    }
+
+    private static final int STEPS = 6;
+    private volatile String step = "";
+
+    /** Shows which step of starting the game this is. */
+    private void step(int n, String what) {
+        step = "Step " + n + " of " + STEPS + ":  " + what;
+        String text = step;
+        System.out.println("== " + text + " ==");
+        SwingUtilities.invokeLater(() -> { app.progress.setIndeterminate(true); app.progress.setStringPainted(true); app.progress.setString(text); });
+    }
 
     void onPlay() { playProfile(app.config.selected()); }
 
@@ -72,11 +95,16 @@ final class GameRunner {
         updateLaunchUI();
         app.log.append("\n");
         Launcher.progressListener = (phase, done, total) -> SwingUtilities.invokeLater(() -> {
+            if (phase.equals(Launcher.STARTED)) {
+                app.progress.setIndeterminate(true);
+                app.progress.setString(acct.name + " is playing " + p.name);
+                return;
+            }
             app.progress.setIndeterminate(false);
             app.progress.setMaximum(Math.max(1, total));
             app.progress.setValue(done);
             app.progress.setStringPainted(true);
-            app.progress.setString(phase + "  " + done + "/" + total);
+            app.progress.setString(step + "  (" + phase + " " + done + "/" + total + ")");
         });
         Thread playThread = new Thread(() -> {
             // Java for this launch: the profile's own override, else the per-version Java
@@ -87,7 +115,7 @@ final class GameRunner {
             try {
                 Auth.Session session;
                 try {
-                    System.out.println("== Signing in as " + acct.name + " ==");
+                    step(1, "Signing in as " + acct.name);
                     session = signIn(acct);
                     Config.Account stored = app.config.findAccount(acct.name);   // update token, keep active unchanged
                     if (stored != null) { stored.uuid = session.uuid; stored.refreshToken = session.refreshToken; }
@@ -109,39 +137,48 @@ final class GameRunner {
                     System.out.println("== No internet: playing offline as " + acct.name + ", singleplayer only ==");
                 }
                 final boolean offline = session.offline;
+                step(2, "Checking game files");
                 JsonObject v = offline ? Launcher.installOffline(p.version) : Launcher.install(p.version);
                 if (offline && !Launcher.canDisableMultiplayer(p.version)) {
                     SwingUtilities.invokeLater(() -> app.info("Minecraft " + p.version
                             + " is too old to be limited to singleplayer, so it needs internet to start."));
                     return;
                 }
+                boolean modded = "fabric".equalsIgnoreCase(p.loader);
+                step(3, modded ? "Setting up Java and Fabric" : "Setting up Java");
+                if (jv.isBlank() && app.config.javaPath.isBlank()) Launcher.JAVA_OVERRIDE_LOCAL.set(JavaRuntimes.homeFor(v, offline));
                 Fabric.Spec fabric = null;
-                if ("fabric".equalsIgnoreCase(p.loader)) {
-                    System.out.println("== Setting up Fabric ==");
+                if (modded) {
                     fabric = offline ? Fabric.installOffline(p.version) : Fabric.install(p.version);
                 }
                 SharedFolders.linkProfile(p);   // packs/shaders/schematics/screenshots shared by all profiles
                 Path gameDir = LauncherGui.ROOT.resolve(p.gameDir);
+                step(4, "Checking mods");
                 if (fabric != null && !checkMods(p, gameDir.resolve("mods"))) return;
                 if (app.config.backupWorlds) {
-                    SwingUtilities.invokeLater(() -> { app.progress.setIndeterminate(true); app.progress.setString("Checking world backups…"); });
+                    step(5, "Backing up worlds");
                     WorldBackups.backupChanged(gameDir, true);
                 }
                 final Auth.Session fs = session;
+                step(6, "Starting Minecraft" + (offline ? " (no internet, singleplayer only)" : ""));
+                Launcher.EXTRA_JAVA_ARGS.set(Launcher.splitArgs(p.javaArgs));
                 SwingUtilities.invokeLater(() -> {
-                    app.progress.setIndeterminate(true);
-                    app.progress.setString(fs.name + " playing " + p.name
-                            + (offline ? " (no internet, singleplayer only)" : ""));
                     if (app.config.minimizeOnPlay && app.frame != null) app.frame.setState(Frame.ICONIFIED);
                 });
                 long startedAt = System.currentTimeMillis();
                 Launcher.CHECKED.save();
-                int code = Launcher.launch(v, p.version, fs.name, gameDir, p.ramMb, fabric, fs, p.name); // blocks until it closes
+                int code = Launcher.launch(v, p.version, fs.name, gameDir,
+                        Math.min(p.ramMb, LauncherGui.MAX_RAM_GB * 1024), fabric, fs, p.name); // blocks until it closes
                 if (app.config.backupWorlds) new Thread(() -> {
                     try { WorldBackups.backupChanged(gameDir, true); } catch (InterruptedException ignored) { }
                 }, "world-backup").start();
                 if (code != 0 && !stopping.contains(p.name)) Launcher.CHECKED.forget();   // check every file again next time
-                if (!checkCrash(gameDir, startedAt) && code != 0 && !stopping.contains(p.name)) explainExit(p, gameDir, code);
+                boolean quick = System.currentTimeMillis() - startedAt < 5000;
+                if (!checkCrash(gameDir, startedAt) && code != 0 && !stopping.contains(p.name)) {
+                    if (quick && !p.javaArgs.isBlank()) SwingUtilities.invokeLater(() -> app.info("Java couldn't start with the extra options of \"" + p.name
+                            + "\":\n\n" + p.javaArgs + "\n\nChange or clear them in the profile's settings and try again."));
+                    else explainExit(p, gameDir, code);
+                }
             } catch (InterruptedException stopped) {
                 System.out.println("== Launch cancelled ==");
             } catch (Launcher.NotDownloadedException ex) {
