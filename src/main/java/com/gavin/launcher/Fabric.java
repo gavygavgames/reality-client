@@ -5,6 +5,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -56,7 +57,42 @@ public final class Fabric {
         System.out.println("  Fabric loader " + loaderVersion + " for " + mcVersion);
 
         String profileUrl = META + mcVersion + "/" + loaderVersion + "/profile/json";
-        JsonObject profile = GSON.fromJson(Launcher.getString(profileUrl), JsonObject.class);
+        String json = Launcher.getString(profileUrl);
+        Spec spec = readSpec(GSON.fromJson(json, JsonObject.class));
+        Files.createDirectories(savedProfile(mcVersion).getParent());
+        Files.writeString(savedProfile(mcVersion), json);     // for launching with no internet
+        return spec;
+    }
+
+    /** The Fabric setup saved by the last online {@link #install}. */
+    static Path savedProfile(String mcVersion) {
+        return Launcher.versionsDir().resolve(mcVersion).resolve("fabric.json");
+    }
+
+    /** Like {@link #install} but only uses files that are already on disk. */
+    static Spec installOffline(String mcVersion) throws Exception {
+        Path saved = savedProfile(mcVersion);
+        if (!Files.exists(saved)) throw new Launcher.NotDownloadedException("Fabric for " + mcVersion);
+        try {
+            return readSpec(GSON.fromJson(Files.readString(saved), JsonObject.class));
+        } catch (java.io.IOException e) {
+            throw new Launcher.NotDownloadedException("Fabric for " + mcVersion);
+        }
+    }
+
+    /**
+     * Saves the Fabric setup for versions downloaded before offline launching existed,
+     * so those profiles don't need one more online launch first.
+     */
+    static void saveMissingProfiles(Config config) {
+        for (Config.Profile p : List.copyOf(config.profiles)) {
+            if (!"fabric".equalsIgnoreCase(p.loader) || Files.exists(savedProfile(p.version))) continue;
+            if (!Launcher.installedVersions().contains(p.version)) continue;
+            try { install(p.version); } catch (Exception offline) { return; }
+        }
+    }
+
+    private static Spec readSpec(JsonObject profile) throws Exception {
 
         // libraries: {"name":"group:artifact:version[:classifier]","url":"https://maven…/"}
         List<String> cp = new ArrayList<>();

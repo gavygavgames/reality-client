@@ -195,6 +195,7 @@ public final class LauncherGui {
             SharedFolders.linkAll(config);
             SwingUtilities.invokeLater(contentTab::refreshMods);
         }, "share-folders").start();
+        new Thread(() -> Fabric.saveMissingProfiles(config), "save-fabric").start();
     }
 
     /** On startup, check GitHub Releases; if a newer build exists, reveal the Update button. */

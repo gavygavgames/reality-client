@@ -24,7 +24,8 @@ import java.nio.charset.StandardCharsets;
 public final class Auth {
 
     private static final Gson GSON = new Gson();
-    private static final HttpClient HTTP = HttpClient.newHttpClient();
+    private static final HttpClient HTTP = HttpClient.newBuilder()
+            .connectTimeout(java.time.Duration.ofSeconds(10)).build();
 
     private static final String DEVICE_CODE =
             "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode";
@@ -40,13 +41,26 @@ public final class Auth {
         public int interval = 5, expiresIn = 900;
     }
 
-    /** A ready-to-launch online session. */
+    /** A ready-to-launch session (online, or a saved account played with no internet). */
     public static final class Session {
         public final String name, uuid, accessToken, xuid, refreshToken;
+        public final boolean offline;       // no internet: singleplayer only
         Session(String name, String uuid, String accessToken, String xuid, String refreshToken) {
-            this.name = name; this.uuid = uuid; this.accessToken = accessToken;
-            this.xuid = xuid; this.refreshToken = refreshToken;
+            this(name, uuid, accessToken, xuid, refreshToken, false);
         }
+        private Session(String name, String uuid, String accessToken, String xuid, String refreshToken, boolean offline) {
+            this.name = name; this.uuid = uuid; this.accessToken = accessToken;
+            this.xuid = xuid; this.refreshToken = refreshToken; this.offline = offline;
+        }
+    }
+
+    /**
+     * A singleplayer-only session for an account that already signed in here, or null if it never did.
+     * Accounts are only saved after Mojang confirms they own the game, so this can't be used without one.
+     */
+    static Session offlineSession(Config.Account a) {
+        if (a.uuid == null || a.uuid.isBlank() || a.refreshToken == null || a.refreshToken.isBlank()) return null;
+        return new Session(a.name, a.uuid.replace("-", ""), "0", "0", a.refreshToken, true);
     }
 
     public interface Progress { void say(String msg); }
