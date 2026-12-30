@@ -151,6 +151,12 @@ final class GlyphIcon implements Icon {
                 g2.drawLine(cx, (int)(s*0.62), (int)(s*0.70), (int)(s*0.44));
                 g2.drawLine((int)(s*0.22), (int)(s*0.82), (int)(s*0.78), (int)(s*0.82)); // tray
             }
+            case "lock", "unlock" -> {
+                g2.setStroke(new BasicStroke(Math.max(1.6f, s*0.10f), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                int left = kind.equals("lock") ? (int)(s*0.30) : (int)(s*0.46);
+                g2.drawArc(left, (int)(s*0.12), (int)(s*0.40), (int)(s*0.56), 0, 180);
+                g2.fillRoundRect((int)(s*0.20), (int)(s*0.44), (int)(s*0.60), (int)(s*0.44), 4, 4);
+            }
             case "wardrobe" -> {   // a clothes hanger
                 g2.setStroke(new BasicStroke(Math.max(1.6f, s*0.09f), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
                 int cx = s/2;

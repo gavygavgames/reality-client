@@ -122,6 +122,7 @@ final class GameRunner {
                 }
                 SharedFolders.linkProfile(p);   // packs/shaders/schematics/screenshots shared by all profiles
                 Path gameDir = LauncherGui.ROOT.resolve(p.gameDir);
+                if (fabric != null && !checkMods(p, gameDir.resolve("mods"))) return;
                 if (app.config.backupWorlds) {
                     SwingUtilities.invokeLater(() -> { app.progress.setIndeterminate(true); app.progress.setString("Checking world backups…"); });
                     WorldBackups.backupChanged(gameDir, true);
@@ -140,12 +141,7 @@ final class GameRunner {
                     try { WorldBackups.backupChanged(gameDir, true); } catch (InterruptedException ignored) { }
                 }, "world-backup").start();
                 if (code != 0 && !stopping.contains(p.name)) Launcher.CHECKED.forget();   // check every file again next time
-                if (!checkCrash(gameDir, startedAt) && code != 0 && !stopping.contains(p.name)) {
-                    SwingUtilities.invokeLater(() -> {
-                        if (app.confirm("Minecraft (" + p.name + ") closed because of a problem (code " + code + ").\n"
-                                + "Do you want to see its logs?")) app.showCard("logs");
-                    });
-                }
+                if (!checkCrash(gameDir, startedAt) && code != 0 && !stopping.contains(p.name)) explainExit(p, gameDir, code);
             } catch (InterruptedException stopped) {
                 System.out.println("== Launch cancelled ==");
             } catch (Launcher.NotDownloadedException ex) {
@@ -226,6 +222,66 @@ final class GameRunner {
         return m == null || m.isBlank() ? e.getClass().getSimpleName() : m.length() > 300 ? m.substring(0, 300) + "…" : m;
     }
 
+    /** Before starting: offers to turn off mods for another game version and to remove doubles. False = don't start. */
+    private boolean checkMods(Config.Profile p, Path modsDir) throws Exception {
+        List<Path> wrong = Mods.enabledJars(modsDir).stream()
+                .filter(j -> !Mods.modId(j).isBlank() && !Mods.isFor(j, p.version)).toList();
+        List<Doubles.Group> doubles = Doubles.mods(modsDir).stream()
+                .filter(g -> g.copies().stream().noneMatch(wrong::contains)).toList();
+        String seen = doubles.toString();
+        boolean askDoubles = !doubles.isEmpty() && !seen.equals(doublesAsked.get(p.name));
+        if (wrong.isEmpty() && !askDoubles) return true;
+        boolean[] go = {true};
+        SwingUtilities.invokeAndWait(() -> {
+            if (!wrong.isEmpty()) go[0] = askWrongVersion(p, wrong);
+            if (!go[0] || !askDoubles) return;
+            doublesAsked.put(p.name, seen);       // "Not now" counts until something changes
+            List<Path> remove = Doubles.ask(app, doubles);
+            if (remove != null && !remove.isEmpty()) app.info(Doubles.remove(remove));
+        });
+        if (!go[0]) System.out.println("== Launch cancelled ==");
+        SwingUtilities.invokeLater(app.contentTab::refreshMods);
+        return go[0];
+    }
+
+    private final java.util.Map<String, String> doublesAsked = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private boolean askWrongVersion(Config.Profile p, List<Path> wrong) {
+        Object[] options = {"Turn them off and play", "Play anyway", "Cancel"};
+        JOptionPane pane = new JOptionPane("These mods aren't made for Minecraft " + p.version + ":\n\n• "
+                + String.join("\n• ", wrong.stream().map(Mods::displayName).toList())
+                + "\n\nMinecraft probably won't start with them on.",
+                JOptionPane.WARNING_MESSAGE, JOptionPane.DEFAULT_OPTION, null, options, options[0]);
+        app.showTop(pane, "Mods for another version");
+        if (options[1].equals(pane.getValue())) return true;
+        if (!options[0].equals(pane.getValue())) return false;
+        for (Path j : wrong) if (!turnOff(j)) return false;
+        return true;
+    }
+
+    private boolean turnOff(Path jar) {
+        try {
+            Files.move(jar, jar.resolveSibling(jar.getFileName() + ".disabled"), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            return true;
+        } catch (Exception ex) {
+            app.info("Couldn't turn off " + jar.getFileName() + ". Close Minecraft and try again.");
+            return false;
+        }
+    }
+
+    /** The game stopped with an error but no crash report: use what Fabric or the log says about it. */
+    private void explainExit(Config.Profile p, Path gameDir, int code) {
+        String log = "";
+        try { log = new String(Files.readAllBytes(gameDir.resolve("logs").resolve("latest.log")), java.nio.charset.StandardCharsets.UTF_8); }
+        catch (Exception ignored) { }
+        String advice = CrashHelper.fabricAdvice(log);
+        SwingUtilities.invokeLater(() -> {
+            if (app.confirm("Minecraft (" + p.name + ") closed because of a problem (code " + code + ").\n"
+                    + (advice == null ? "" : "\nYour mods don't fit together:\n" + advice + "\n")
+                    + "\nDo you want to see its logs?")) app.showCard("logs");
+        });
+    }
+
     /** After a game closes, if it wrote a fresh crash report, show it. Returns whether there was one. */
     boolean checkCrash(Path gameDir, long since) {
         try {
@@ -242,23 +298,37 @@ final class GameRunner {
             if (newest != null) {
                 final Path file = newest;
                 final String content = Files.readString(newest);
-                SwingUtilities.invokeLater(() -> showCrash(file, content));
+                final Path suspect = CrashHelper.suspect(content, Mods.enabledJars(gameDir.resolve("mods")));
+                SwingUtilities.invokeLater(() -> showCrash(file, content, suspect));
                 return true;
             }
         } catch (Exception ignored) { }
         return false;
     }
 
-    void showCrash(Path file, String content) {
+    void showCrash(Path file, String content, Path suspect) {
         JTextArea ta = new JTextArea(content);
         ta.setEditable(false);
         ta.setFont(font(Font.MONOSPACED, Font.PLAIN, 12));
         ta.setCaretPosition(0);
         JScrollPane sp = new JScrollPane(ta);
         sp.setPreferredSize(new Dimension(660, 440));
-        Object[] opts = {"Open crash folder", "Close"};
-        int r = JOptionPane.showOptionDialog(app.frame, sp, "Minecraft crashed — " + file.getFileName(),
-                JOptionPane.DEFAULT_OPTION, JOptionPane.ERROR_MESSAGE, null, opts, "Close");
-        if (r == 0) { app.openFolderPath(file.getParent()); }
+        String mod = suspect == null ? null : Mods.modName(suspect);
+        JPanel form = new JPanel(new BorderLayout(0, 10));
+        form.add(new JLabel(mod == null ? "Minecraft crashed. The report doesn't point at one mod."
+                : "<html>Minecraft crashed. It looks like <b>" + ModrinthBrowser.htmlEsc(mod) + "</b> caused it.<br>"
+                  + "You can turn it off and try again. This is a good guess, not a sure thing.</html>"), BorderLayout.NORTH);
+        form.add(sp, BorderLayout.CENTER);
+        Object off = "Turn off " + mod, folder = "Open crash folder";
+        Object[] opts = mod == null ? new Object[]{folder, "Close"} : new Object[]{off, folder, "Close"};
+        JOptionPane pane = new JOptionPane(form, JOptionPane.ERROR_MESSAGE, JOptionPane.DEFAULT_OPTION, null, opts, "Close");
+        app.showTop(pane, "Minecraft crashed");
+        if (folder.equals(pane.getValue())) app.openFolderPath(file.getParent());
+        else if (mod != null && off.equals(pane.getValue())) {
+            List<String> needers = Mods.neededBy(suspect, suspect.getParent());
+            if (!needers.isEmpty() && !app.confirm("These mods need \"" + mod + "\":\n\n• " + String.join("\n• ", needers)
+                    + "\n\nTurn it off anyway?")) return;
+            if (turnOff(suspect)) { app.contentTab.refreshMods(); app.info("\"" + mod + "\" is off now. You can turn it back on in Content."); }
+        }
     }
 }
