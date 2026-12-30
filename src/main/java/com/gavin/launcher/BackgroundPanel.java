@@ -14,7 +14,7 @@ final class BackgroundPanel extends JPanel {
         g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         int w = getWidth(), h = getHeight();
         // diagonal base gradient with a hint of warmth
-        g2.setPaint(new GradientPaint(0, 0, new Color(0x2A1A24), w, h, BG));
+        g2.setPaint(new GradientPaint(0, 0, GLOW, w, h, BG));
         g2.fillRect(0, 0, w, h);
         // vibrant twin glows: accent (rose) top-left, violet top-right
         g2.setPaint(new RadialGradientPaint(

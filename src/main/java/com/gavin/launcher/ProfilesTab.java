@@ -324,9 +324,46 @@ final class ProfilesTab {
         } catch (Exception ignored) { }
     }
 
+    private final java.util.Map<String, Gif> gifBanners = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Set<String> gifLoading = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private Timer gifTimer;
+
+    /** The banner to draw now: the current picture of a GIF, or the still image. */
+    BufferedImage bannerFor(String path) {
+        if (path == null || !path.toLowerCase().endsWith(".gif") || app.bannerMisses.contains(path)) return stillImage(path);
+        Gif gif = gifBanners.get(path);
+        if (gif != null) return gif.now();
+        if (gifLoading.add(path)) new Thread(() -> {
+            try {
+                Gif loaded = Gif.read(Path.of(path), 480);
+                gifBanners.put(path, loaded);
+                if (loaded.animated()) SwingUtilities.invokeLater(this::moveBanners);
+            } catch (Exception | OutOfMemoryError ex) { app.bannerMisses.add(path); }
+            gifLoading.remove(path);
+            SwingUtilities.invokeLater(app.frame::repaint);
+        }, "gif-banner").start();
+        return null;
+    }
+
+    void forgetBanner(String path) {
+        app.bannerCache.remove(path); app.bannerMisses.remove(path);
+        gifBanners.remove(path);
+    }
+
+    /** Repaints the cards while an animated banner can be seen. */
+    private void moveBanners() {
+        if (gifTimer != null) return;
+        gifTimer = new Timer(80, e -> {
+            if (app.frame.getState() == Frame.ICONIFIED) return;
+            if (app.currentCard.equals("profiles") && profileCardHost != null) profileCardHost.repaint();
+            if (app.currentCard.equals("home") && app.homeTab.homeRoot != null) app.homeTab.homeRoot.repaint();
+        });
+        gifTimer.start();
+    }
+
     /** Loads (and caches) a profile's custom banner image, or null if none / unreadable.
      *  Misses are remembered too, so a broken path isn't re-read from disk every repaint. */
-    java.awt.image.BufferedImage bannerFor(String path) {
+    java.awt.image.BufferedImage stillImage(String path) {
         if (path == null || path.isBlank() || app.bannerMisses.contains(path)) return null;
         java.awt.image.BufferedImage img = app.bannerCache.get(path);
         if (img != null) return img;
@@ -435,7 +472,7 @@ final class ProfilesTab {
         name.setFont(font(DISPLAY_FAMILY, Font.BOLD, 17));
         name.setAlignmentX(Component.LEFT_ALIGNMENT);
         String loaderWord = "fabric".equalsIgnoreCase(p.loader) ? "Fabric" : "Vanilla";
-        JLabel meta = new JLabel("<html><font color='#EF4444'>" + loaderWord + "</font> "
+        JLabel meta = new JLabel("<html><font color='" + hex(ACCENT) + "'>" + loaderWord + "</font> "
                 + p.version + "  ·  " + (p.ramMb / 1024) + " GB"
                 + (running ? "  ·  <font color='#4CAF50'>running</font>" : "") + "</html>");
         meta.setForeground(MUTED);
@@ -556,7 +593,7 @@ final class ProfilesTab {
         name.setFont(font(DISPLAY_FAMILY, Font.BOLD, 16));
         name.setAlignmentX(Component.LEFT_ALIGNMENT);
         String loaderWord = "fabric".equalsIgnoreCase(p.loader) ? "Fabric" : "Vanilla";
-        JLabel badge = new JLabel("<html><font color='#EF4444'>" + loaderWord + "</font>  "
+        JLabel badge = new JLabel("<html><font color='" + hex(ACCENT) + "'>" + loaderWord + "</font>  "
                 + p.version + "</html>");
         badge.setForeground(MUTED);
         badge.setFont(font(UI_FAMILY, Font.PLAIN, 12));

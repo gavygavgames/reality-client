@@ -68,7 +68,7 @@ final class WorldsTab {
         if (app.worldProfileBox != null) app.fillProfileBox(app.worldProfileBox);
         Config.Profile p = app.config.selected();
         worldHeading.setText("<html><b style='font-size:20px'>Worlds</b> &nbsp; "
-                + "<font color='#9AA0AA' style='font-size:13px'>" + p.name + " · saves folder</font></html>");
+                + "<font color='" + hex(MUTED) + "' style='font-size:13px'>" + p.name + " · saves folder</font></html>");
         worldListHost.removeAll();
         Path dir = app.gameDir().resolve("saves");
         List<Path> worlds = new ArrayList<>();

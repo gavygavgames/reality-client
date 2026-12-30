@@ -139,13 +139,28 @@ final class SettingsTab {
         root.add(perVerRow);
         root.add(app.muted("Point specific versions at their own JDK (e.g. old versions on JDK 21). Beaten by a profile's own Java."));
 
+        // Theme
+        root.add(Box.createVerticalStrut(8));
+        JPanel themeRow = app.row();
+        themeRow.add(app.muted("Theme"));
+        JComboBox<String> themeBox = new JComboBox<>(themeNames().toArray(String[]::new));
+        themeBox.setSelectedItem(themeNames().contains(app.config.colorTheme) ? app.config.colorTheme : "Reality red");
+        themeBox.addActionListener(e -> {
+            app.config.colorTheme = String.valueOf(themeBox.getSelectedItem());
+            app.config.accentColor = "";
+            app.config.save();
+            SwingUtilities.invokeLater(app::restyle);
+        });
+        themeRow.add(themeBox);
+        root.add(themeRow);
+
         // Accent colour
         root.add(Box.createVerticalStrut(8));
         JPanel accentRow = app.row();
         accentRow.add(app.muted("Accent colour"));
         for (java.util.Map.Entry<String, Integer> e : ACCENTS.entrySet()) accentRow.add(accentSwatch(e.getKey(), e.getValue()));
         root.add(accentRow);
-        root.add(app.muted("Restart the launcher to apply the new colour."));
+        root.add(app.muted("Picking a theme sets its own accent colour. You can change it after."));
 
         // Pixel-Art theme
         root.add(Box.createVerticalStrut(8));
@@ -155,9 +170,7 @@ final class SettingsTab {
         pixCb.addActionListener(e -> {
             app.config.theme = pixCb.isSelected() ? "pixel" : "default";
             app.config.save();
-            app.info("Pixel-Art theme " + (pixCb.isSelected() ? "on" : "off")
-                    + " — restart Reality Client to apply.\n\nTip: drop a pixel font (.ttf) into "
-                    + "reality-content/fonts/ for the full look; otherwise the closest installed font is used.");
+            SwingUtilities.invokeLater(app::restyle);
         });
         pixRow.add(pixCb);
         root.add(pixRow);
@@ -209,7 +222,7 @@ final class SettingsTab {
         return sp;
     }
 
-    /** A small clickable accent-colour swatch; picking one saves it (applies on restart). */
+    /** A small clickable accent-colour swatch. */
     JButton accentSwatch(String name, int rgb) {
         RoundButton b = new RoundButton("", new Color(rgb));
         b.setPreferredSize(new Dimension(34, 24));
@@ -217,7 +230,7 @@ final class SettingsTab {
         b.addActionListener(e -> {
             app.config.accentColor = String.format("%06X", rgb & 0xFFFFFF);
             app.config.save();
-            app.info("Accent set to " + name + " — restart Reality Client to apply.");
+            SwingUtilities.invokeLater(app::restyle);
         });
         return b;
     }

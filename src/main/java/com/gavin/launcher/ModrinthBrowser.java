@@ -237,7 +237,7 @@ final class ModrinthBrowser {
         txt.setOpaque(false);
         txt.setLayout(new BoxLayout(txt, BoxLayout.Y_AXIS));
         JLabel title = new JLabel("<html><b>" + htmlEsc(r.title) + "</b>"
-                + (r.author == null || r.author.isBlank() ? "" : " <font color='#9AA0AA'>by " + htmlEsc(r.author) + "</font>")
+                + (r.author == null || r.author.isBlank() ? "" : " <font color='" + hex(MUTED) + "'>by " + htmlEsc(r.author) + "</font>")
                 + "</html>");
         title.setForeground(TEXT);
         title.setFont(font(DISPLAY_FAMILY, Font.BOLD, 15));

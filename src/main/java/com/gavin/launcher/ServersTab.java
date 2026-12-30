@@ -64,7 +64,7 @@ final class ServersTab {
         sc.getVerticalScrollBar().setUnitIncrement(16);
         root.add(sc, BorderLayout.CENTER);
 
-        JLabel ipNote = app.muted("<html>This PC: <b style='color:#EF4444'>" + ServerHost.localIp()
+        JLabel ipNote = app.muted("<html>This PC: <b style='color:" + hex(ACCENT) + "'>" + ServerHost.localIp()
                 + "</b> &nbsp; port <b>25565</b> &nbsp; — WiFi friends use that; internet friends need "
                 + "port-forwarding or a free tunnel (playit.gg).</html>");
         root.add(ipNote, BorderLayout.SOUTH);
@@ -176,10 +176,10 @@ final class ServersTab {
         name.setFont(font(DISPLAY_FAMILY, Font.BOLD, 16));
         name.setAlignmentX(Component.LEFT_ALIGNMENT);
         JLabel meta = new JLabel("<html>" + cap(s.loader) + " " + s.version + "  ·  " + (s.ramMb / 1024) + " GB"
-                + "  ·  <font color='#9AA0AA'>" + joinAddress(s) + "</font>"
-                + (s.tunnel ? "  ·  <font color='#EF4444'>public (playit)</font>" : "")
+                + "  ·  <font color='" + hex(MUTED) + "'>" + joinAddress(s) + "</font>"
+                + (s.tunnel ? "  ·  <font color='" + hex(ACCENT) + "'>public (playit)</font>" : "")
                 + (running ? "  ·  <font color='#4CAF50'>running</font>"
-                           : "  ·  <font color='#9AA0AA'>stopped</font>") + "</html>");
+                           : "  ·  <font color='" + hex(MUTED) + "'>stopped</font>") + "</html>");
         meta.setFont(font(DISPLAY_FAMILY, Font.PLAIN, 13));
         meta.setAlignmentX(Component.LEFT_ALIGNMENT);
         txt.add(name); txt.add(Box.createVerticalStrut(2)); txt.add(meta);
@@ -240,12 +240,16 @@ final class ServersTab {
         return serverLogs.computeIfAbsent(serverName, k -> {
             JTextArea ta = new JTextArea();
             ta.setEditable(false);
-            ta.setBackground(PANEL);
-            ta.setForeground(TEXT);
-            ta.setFont(font(Font.MONOSPACED, Font.PLAIN, 12));
-            ta.setBorder(new EmptyBorder(8, 10, 8, 10));
+            style(ta);
             return ta;
         });
+    }
+
+    void style(JTextArea console) {
+        console.setBackground(PANEL);
+        console.setForeground(TEXT);
+        console.setFont(font(Font.MONOSPACED, Font.PLAIN, 12));
+        console.setBorder(new EmptyBorder(8, 10, 8, 10));
     }
 
     void appendToLog(String serverName, String line) {

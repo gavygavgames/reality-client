@@ -254,18 +254,28 @@ final class AccountsUi {
      * the big hero avatar, the account-switcher pill, and the sidebar chip. One network fetch updates
      * all three. Shows the custom-skin/initial fallback first; a Settings → Skin image still wins.
      */
+    /** Whole skins of the accounts, by uuid, once their head was loaded. */
+    final java.util.Map<String, BufferedImage> fullSkin = new java.util.concurrent.ConcurrentHashMap<>();
+
+    void forgetSkin(String uuid) { fullSkin.remove(uuid.replace("-", "")); headImgCache.remove(uuid.replace("-", "")); }
+
+    BufferedImage activeSkin() {
+        Config.Account a = app.config.activeAcct();
+        return a == null || a.uuid == null ? null : fullSkin.get(a.uuid.replace("-", ""));
+    }
+
     void loadAccountHeads() {
         JLabel[] labels = { app.homeTab.heroAvatar, accountPillAvatar, app.avatar };
         int[] sizes = { 72, 26, 36 };
         for (int i = 0; i < labels.length; i++)
             if (labels[i] != null) labels[i].setIcon(heroAvatarIcon(sizes[i]));
-        if (app.config.skinPath != null && !app.config.skinPath.isBlank()) return;   // user's custom skin wins
+        boolean own = app.config.skinPath != null && !app.config.skinPath.isBlank();   // the picked avatar wins
         Config.Account a = app.config.activeAcct();
         if (a == null || a.uuid == null || a.uuid.isBlank()) return;
         String uuid = a.uuid.replace("-", "");
         Runnable apply = () -> {
             java.awt.image.BufferedImage b = headImgCache.get(uuid);
-            if (b == null) return;
+            if (b == null || own) return;
             for (int i = 0; i < labels.length; i++)
                 if (labels[i] != null) labels[i].setIcon(scaledHead(b, sizes[i]));
         };
@@ -286,7 +296,7 @@ final class AccountsUi {
                 con.setInstanceFollowRedirects(true);
                 java.awt.image.BufferedImage skin;
                 try (java.io.InputStream in = con.getInputStream()) { skin = ImageIO.read(in); }
-                if (skin != null) { headImgCache.put(uuid, renderHead(skin)); SwingUtilities.invokeLater(apply); }
+                if (skin != null) { fullSkin.put(uuid, Gif.scaled(skin, skin.getWidth(), skin.getHeight())); headImgCache.put(uuid, renderHead(skin)); SwingUtilities.invokeLater(apply); }
             } catch (Exception ignored) { }   // offline / no skin → keep the fallback tile
         }, "account-head").start();
     }

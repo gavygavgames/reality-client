@@ -83,7 +83,7 @@ final class LogsTab {
         if (app.logProfileBox != null) app.fillProfileBox(app.logProfileBox);
         Config.Profile p = app.config.selected();
         logHeading.setText("<html><b style='font-size:20px'>Logs</b> &nbsp; "
-                + "<font color='#9AA0AA' style='font-size:13px'>" + p.name + " · logs folder</font></html>");
+                + "<font color='" + hex(MUTED) + "' style='font-size:13px'>" + p.name + " · logs folder</font></html>");
         logListHost.removeAll();
         Path dir = app.gameDir().resolve("logs");
         List<Path> files = new ArrayList<>();

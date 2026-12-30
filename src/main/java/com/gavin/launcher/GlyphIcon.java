@@ -97,6 +97,12 @@ final class GlyphIcon implements Icon {
                 g2.fillRoundRect((int)(s*0.08), (int)(s*0.18), (int)(s*0.38), (int)(s*0.20), 4, 4);
                 g2.fillRoundRect((int)(s*0.08), (int)(s*0.28), (int)(s*0.84), (int)(s*0.58), 5, 5);
             }
+            case "screenshots" -> {   // a camera
+                g2.fillRoundRect((int)(s*0.08), (int)(s*0.28), (int)(s*0.84), (int)(s*0.56), 6, 6);
+                g2.fillRect((int)(s*0.34), (int)(s*0.16), (int)(s*0.32), (int)(s*0.16));
+                g2.setColor(BG);
+                g2.fillOval((int)(s*0.35), (int)(s*0.40), (int)(s*0.30), (int)(s*0.30));
+            }
             case "worlds" -> {
                 // a globe
                 int r = (int)(s*0.36), cx = s/2, cy = s/2;

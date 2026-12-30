@@ -11,18 +11,35 @@ import static com.gavin.launcher.Theme.*;
 final class Theme {
     private Theme() { }
 
-    // --- dark theme ---
-    static final Color BG       = new Color(0x1A1C22);  // base (a touch lifted, less gloomy)
-    static final Color PANEL    = new Color(0x272B36);  // cards: warmer, lighter
-    static final Color FIELD    = new Color(0x333948);
-    static final Color TEXT     = new Color(0xF2F3F6);  // brighter text
-    static final Color MUTED    = new Color(0xA6ADBA);
-    static Color ACCENT         = new Color(0xF43F5E);  // vibrant Reality rose-red (themable)
-    static Color ACCENT2        = new Color(0x8B5CF6);  // secondary accent for gradients (violet)
-    static final Color LINE     = new Color(0x3C4150);
-    static final Color SIDEBAR  = new Color(0x15161B);  // darker rail
-    static final Color SEL      = new Color(0x32374A);  // active nav item (hint of accent)
-    static final Color SELHOVER = new Color(0x282C38);  // hovered nav item
+    static Color BG, PANEL, FIELD, TEXT, MUTED, ACCENT, ACCENT2, LINE, SIDEBAR, SEL, SELHOVER;
+    static Color GLOW, HERO1, HERO2;     // top-left of the background, and the two ends of the Play banner
+    static boolean light;
+
+    /** BG, PANEL, FIELD, TEXT, MUTED, ACCENT, ACCENT2, LINE, SIDEBAR, SEL, SELHOVER, GLOW, HERO1, HERO2 */
+    private static final java.util.Map<String, int[]> THEMES = new java.util.LinkedHashMap<>();
+    static {
+        THEMES.put("Reality red", new int[]{0x1A1C22, 0x272B36, 0x333948, 0xF2F3F6, 0xA6ADBA, 0xF43F5E, 0x8B5CF6, 0x3C4150, 0x15161B, 0x32374A, 0x282C38, 0x2A1A24, 0x9A1F3F, 0x3D1E7A});
+        THEMES.put("Nether",      new int[]{0x1E1413, 0x33201D, 0x452C27, 0xFBEFE9, 0xC4A79D, 0xF97316, 0xDC2626, 0x573A33, 0x170E0D, 0x4A2C26, 0x3A2420, 0x3A1610, 0xB4380F, 0x6B1414});
+        THEMES.put("Ocean",       new int[]{0x111C26, 0x1B2C3B, 0x26405A, 0xEEF6FB, 0x9DB6C8, 0x0EA5C6, 0x3B82F6, 0x32506B, 0x0C151D, 0x234258, 0x1D3547, 0x0E2C3A, 0x0B6E8F, 0x1E3A8A});
+        THEMES.put("End",         new int[]{0x17131F, 0x272036, 0x382E4E, 0xF5F1FB, 0xB2A7C6, 0xA855F7, 0xD9C77E, 0x483C61, 0x110D18, 0x3B2F55, 0x2F2643, 0x261838, 0x6D28A8, 0x2A1C4F});
+        THEMES.put("Light",       new int[]{0xF1F3F7, 0xFFFFFF, 0xDFE4EC, 0x1B1F27, 0x59616F, 0xE11D48, 0x7C3AED, 0xCBD2DD, 0xE4E8EF, 0xD3DAE6, 0xEBEEF4, 0xFBE3E9, 0xC22548, 0x6D3FD0});
+        applyColors("", "");
+    }
+
+    static java.util.Set<String> themeNames() { return THEMES.keySet(); }
+
+    /** Sets every colour. An unknown theme means Reality red; accentHex replaces the theme's accent if it's set. */
+    static void applyColors(String theme, String accentHex) {
+        int[] c = THEMES.getOrDefault(theme, THEMES.get("Reality red"));
+        light = "Light".equals(theme);
+        BG = new Color(c[0]); PANEL = new Color(c[1]); FIELD = new Color(c[2]); TEXT = new Color(c[3]); MUTED = new Color(c[4]);
+        ACCENT = new Color(c[5]); ACCENT2 = new Color(c[6]); LINE = new Color(c[7]); SIDEBAR = new Color(c[8]);
+        SEL = new Color(c[9]); SELHOVER = new Color(c[10]); GLOW = new Color(c[11]); HERO1 = new Color(c[12]); HERO2 = new Color(c[13]);
+        try { if (accentHex != null && !accentHex.isBlank()) ACCENT = new Color(Integer.parseInt(accentHex.trim().replace("#", ""), 16)); }
+        catch (NumberFormatException keepTheThemes) { }
+    }
+
+    static String hex(Color c) { return String.format("#%06X", c.getRGB() & 0xFFFFFF); }
 
     static final Color GREEN    = new Color(0x4CAF50);  // running / installed indicator
     static final Color GREEN_DK = new Color(0x3C8C40);  // letter tiles / toggle on

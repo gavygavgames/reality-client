@@ -98,6 +98,21 @@ public final class Auth {
 
     // ------------------------------------------------------------- step 1: device code
 
+    /** Changes the real skin of the account, for everyone to see. The picture must be a 64x64 or 64x32 PNG. */
+    static void setSkin(String mcToken, java.nio.file.Path png, boolean slim) throws Exception {
+        String line = "----RealityClient" + Long.toHexString(System.nanoTime());
+        var body = new java.io.ByteArrayOutputStream();
+        body.write(("--" + line + "\r\nContent-Disposition: form-data; name=\"variant\"\r\n\r\n" + (slim ? "slim" : "classic")
+                + "\r\n--" + line + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"skin.png\"\r\nContent-Type: image/png\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+        body.write(java.nio.file.Files.readAllBytes(png));
+        body.write(("\r\n--" + line + "--\r\n").getBytes(StandardCharsets.UTF_8));
+        HttpResponse<String> r = HTTP.send(HttpRequest.newBuilder(URI.create("https://api.minecraftservices.com/minecraft/profile/skins"))
+                .header("Authorization", "Bearer " + mcToken).header("Content-Type", "multipart/form-data; boundary=" + line)
+                .POST(HttpRequest.BodyPublishers.ofByteArray(body.toByteArray())).build(), HttpResponse.BodyHandlers.ofString());
+        if (r.statusCode() == 429) throw new java.io.IOException("Minecraft says you changed it too often. Wait a minute and try again");
+        if (r.statusCode() / 100 != 2) throw new java.io.IOException("Minecraft didn't accept it (HTTP " + r.statusCode() + ")");
+    }
+
     public static DeviceCode startDeviceCode(String clientId) throws Exception {
         String body = form("client_id", clientId, "scope", SCOPE);
         JsonObject r = postForm(DEVICE_CODE, body);
