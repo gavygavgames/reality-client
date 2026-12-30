@@ -45,7 +45,12 @@ public final class ServerHost {
     private BufferedWriter stdin;
     private Path dir;
 
+    private volatile boolean starting, cancelled;
+
     public boolean isRunning() { return proc != null && proc.isAlive(); }
+    /** Running, or still downloading / getting ready to start. */
+    public boolean isBusy() { return starting || isRunning(); }
+    public void markStarting() { starting = true; }
     public Path dir() { return dir; }
 
     /** Download (if needed) + start the server in its default per-version folder. */
@@ -58,11 +63,25 @@ public final class ServerHost {
     /** Download (if needed) + start the server in a specific folder. Streams console lines to onLine. */
     public void start(String version, String loader, int ramMb, int port, String bindIp, boolean tunnel,
                       Path serverDir, Consumer<String> onLine) throws Exception {
+        starting = true;
+        try {
+            prepareAndRun(version, loader, ramMb, port, bindIp, tunnel, serverDir, onLine);
+        } finally {
+            starting = false;
+        }
+    }
+
+    private void prepareAndRun(String version, String loader, int ramMb, int port, String bindIp, boolean tunnel,
+                               Path serverDir, Consumer<String> onLine) throws Exception {
         boolean fabric = "fabric".equalsIgnoreCase(loader);
         dir = serverDir;
         Files.createDirectories(dir);
         Path jar = dir.resolve("server.jar");
 
+        if (Files.exists(jar) && !isServerJarFor(jar, version, fabric)) {
+            onLine.accept("The server file is for another version, getting " + version + "…");
+            Files.delete(jar);
+        }
         if (!Files.exists(jar)) {
             onLine.accept("Downloading " + (fabric ? "Fabric" : "vanilla") + " server for " + version + "…");
             String url = fabric ? fabricServerUrl(version) : vanillaServerUrl(version);
@@ -83,6 +102,7 @@ public final class ServerHost {
         cmd.add("server.jar");
         cmd.add("nogui");
 
+        if (cancelled) { onLine.accept("== Server stopped =="); return; }
         onLine.accept("Starting server…");
         proc = new ProcessBuilder(cmd).directory(dir.toAbsolutePath().toFile())
                 .redirectErrorStream(true).start();
@@ -174,14 +194,49 @@ public final class ServerHost {
 
     /** Graceful stop (sends /stop; force-kills after a moment if needed). */
     public void stop() {
+        if (proc == null) { cancelled = true; return; }      // still downloading: don't start it afterwards
+        new Thread(this::stopAndWait, "server-stopper").start();
+    }
+
+    /** Sends /stop and waits while the world saves; only a server that hangs is force-closed. */
+    private void stopAndWait() {
+        cancelled = true;
         try { if (playit != null) { playit.destroyForcibly(); playit = null; } } catch (Exception ignored) { }
-        if (proc == null) return;
-        send("stop");
         Process p = proc;
-        new Thread(() -> {
-            try { if (!p.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)) p.destroyForcibly(); }
-            catch (Exception e) { p.destroyForcibly(); }
-        }, "server-stopper").start();
+        if (p == null) return;
+        send("stop");
+        try { if (!p.waitFor(90, java.util.concurrent.TimeUnit.SECONDS)) p.destroyForcibly(); }
+        catch (InterruptedException e) { p.destroyForcibly(); }
+    }
+
+    /** Stops every hosted server and waits for their worlds to save. */
+    static void stopAll() {
+        List<ServerHost> all;
+        synchronized (LIVE) { all = new ArrayList<>(LIVE); }
+        List<Thread> stoppers = all.stream().map(h -> Thread.ofVirtual().start(h::stopAndWait)).toList();
+        for (Thread t : stoppers) try { t.join(); } catch (InterruptedException e) { return; }
+    }
+
+    /** Whether server.jar is this version and loader (it says so inside). Unknown jars are left as they are. */
+    static boolean isServerJarFor(Path jar, String version, boolean fabric) {
+        try (var zip = new java.util.zip.ZipFile(jar.toFile())) {
+            var fabricInfo = zip.getEntry("install.properties");
+            if (fabricInfo != null) {
+                java.util.Properties p = new java.util.Properties();
+                try (var in = zip.getInputStream(fabricInfo)) { p.load(in); }
+                return fabric && version.equals(p.getProperty("game-version", version));
+            }
+            var vanillaInfo = zip.getEntry("version.json");
+            if (vanillaInfo != null) {
+                try (var in = zip.getInputStream(vanillaInfo)) {
+                    JsonObject v = GSON.fromJson(new String(in.readAllBytes(), StandardCharsets.UTF_8), JsonObject.class);
+                    return !fabric && version.equals(v.get("id").getAsString());
+                }
+            }
+            return true;
+        } catch (Exception damaged) {
+            return false;
+        }
     }
 
     /**
@@ -220,6 +275,13 @@ public final class ServerHost {
     private static void installRealityServerMods(Path modsDir, String version, Consumer<String> onLine) {
         try {
             Files.createDirectories(modsDir);
+            // Mods this launcher put here for another Minecraft version would stop the server from starting.
+            try (Stream<Path> s = Files.list(modsDir)) {
+                for (Path p : s.filter(x -> x.getFileName().toString().endsWith(".jar")).toList()) {
+                    String id = Mods.modId(p);
+                    if ((id.equals("fabric-api") || id.equals("realitytagserver")) && !Mods.isFor(p, version)) Files.delete(p);
+                }
+            }
             Path bundle = Path.of("reality-content", "mods", "server");
             if (Files.isDirectory(bundle)) {
                 List<Path> jars;
@@ -227,6 +289,10 @@ public final class ServerHost {
                     jars = s.filter(p -> p.getFileName().toString().toLowerCase().endsWith(".jar")).toList();
                 }
                 for (Path src : jars) {
+                    if (!Mods.isFor(src, version)) {
+                        onLine.accept("Skipped " + src.getFileName() + " (it isn't made for " + version + ")");
+                        continue;
+                    }
                     Files.copy(src, modsDir.resolve(src.getFileName().toString()),
                             StandardCopyOption.REPLACE_EXISTING);
                     onLine.accept("Installed server mod: " + src.getFileName());

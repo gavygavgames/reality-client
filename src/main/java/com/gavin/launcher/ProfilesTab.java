@@ -102,6 +102,7 @@ final class ProfilesTab {
             if (app.selProfile < 0 || app.selProfile >= app.config.profiles.size()) return;
             if (app.config.profiles.size() == 1) { app.info("You need at least one profile."); return; }
             Config.Profile p = app.config.profiles.get(app.selProfile);
+            if (app.profilesRunning.contains(p.name)) { app.info("Close Minecraft (" + p.name + ") first."); return; }
             if (app.confirm("Delete profile \"" + p.name + "\"? (its worlds/mods folder stays on disk)")) {
                 app.config.profiles.remove(app.selProfile);
                 if (app.config.selectedProfile.equals(p.name)) app.config.selectedProfile = app.config.profiles.get(0).name;
@@ -129,7 +130,7 @@ final class ProfilesTab {
         for (int i = 2; app.config.find(nn) != null; i++) nn = base + " " + i;
         final String newName = nn;
         Config.Profile dup = new Config.Profile(newName, src.version, src.loader, src.ramMb);
-        dup.gameDir = "profiles/" + newName;
+        dup.gameDir = app.config.freeGameDir(newName, true);
         app.config.profiles.add(dup);
         app.config.selectedProfile = newName;
         app.config.save();

@@ -142,7 +142,7 @@ final class ServersTab {
     }
 
     JComponent serverCardRow(Config.Server s) {
-        boolean running = serverHosts.containsKey(s.name) && serverHosts.get(s.name).isRunning();
+        boolean running = busy(s.name);
         JPanel cardP = new JPanel(new BorderLayout(14, 0)) {
             @Override protected void paintComponent(Graphics g) {
                 Graphics2D g2 = (Graphics2D) g.create();
@@ -190,7 +190,7 @@ final class ServersTab {
         RoundButton go = new RoundButton(running ? "Stop" : "Start", running ? ACCENT : GREEN_DK);
         go.setFont(font(UI_FAMILY, Font.BOLD, 14));
         go.addActionListener(e -> {
-            if (serverHosts.containsKey(s.name) && serverHosts.get(s.name).isRunning()) stopServer(s);
+            if (busy(s.name)) stopServer(s);
             else startServer(s);
         });
         JButton files = new JButton("Files");
@@ -215,14 +215,20 @@ final class ServersTab {
         return cardP;
     }
 
+    boolean busy(String name) {
+        ServerHost h = serverHosts.get(name);
+        return h != null && h.isBusy();
+    }
+
+    java.util.List<String> busyServers() { return serverHosts.keySet().stream().filter(this::busy).sorted().toList(); }
+
     static String cap(String s) {
         if (s == null || s.isEmpty()) return s;
         return Character.toUpperCase(s.charAt(0)) + s.substring(1);
     }
 
     Path serverDir(Config.Server s) {
-        String safe = s.name.replaceAll("[^a-zA-Z0-9-_ ]", "_").trim();
-        return LauncherGui.ROOT.resolve("server").resolve(safe.isEmpty() ? "server" : safe);
+        return LauncherGui.ROOT.resolve("server").resolve(s.folder);
     }
 
     /** Open a server's folder (server.properties, world, mods) in the system file manager. */
@@ -271,9 +277,9 @@ final class ServersTab {
 
     void startServer(Config.Server s) {
         if (!ensureEula()) return;
-        ServerHost existing = serverHosts.get(s.name);
-        if (existing != null && existing.isRunning()) { openServerConsole(s); return; }
+        if (busy(s.name)) { openServerConsole(s); return; }
         ServerHost host = new ServerHost();
+        host.markStarting();
         serverHosts.put(s.name, host);
         logFor(s.name).setText("");
         Path dir = serverDir(s);
@@ -284,7 +290,10 @@ final class ServersTab {
                 host.start(s.version, s.loader, s.ramMb, s.port, s.bindIp, s.tunnel, dir,
                         line -> SwingUtilities.invokeLater(() -> appendToLog(s.name, line)));
             } catch (Exception ex) {
-                SwingUtilities.invokeLater(() -> appendToLog(s.name, "!! " + ex.getMessage()));
+                SwingUtilities.invokeLater(() -> {
+                    appendToLog(s.name, "!! " + ex.getMessage());
+                    appendToLog(s.name, "== Server stopped ==");
+                });
             }
         }, "server-start-" + s.name).start();
         SwingUtilities.invokeLater(this::refreshServers);
@@ -293,7 +302,7 @@ final class ServersTab {
     void stopServer(Config.Server s) {
         ServerHost h = serverHosts.get(s.name);
         if (h != null) h.stop();
-        if (s.name.equals(openServerName) && serverStartBtn != null) serverStartBtn.setText("Start");
+        appendToLog(s.name, "Stopping, the world is being saved…");
         refreshServers();
     }
 
@@ -301,8 +310,7 @@ final class ServersTab {
         if (openServerName == null) return;
         Config.Server s = findServer(openServerName);
         if (s == null) return;
-        ServerHost h = serverHosts.get(s.name);
-        if (h != null && h.isRunning()) stopServer(s);
+        if (busy(s.name)) stopServer(s);
         else startServer(s);
     }
 
@@ -316,7 +324,7 @@ final class ServersTab {
         openServerName = s.name;
         serverTitleLabel.setText(s.name + "  —  " + cap(s.loader) + " " + s.version + "  —  join " + joinAddress(s));
         serverConsoleScroll.setViewportView(logFor(s.name));
-        boolean running = serverHosts.containsKey(s.name) && serverHosts.get(s.name).isRunning();
+        boolean running = busy(s.name);
         serverStartBtn.setText(running ? "Stop" : "Start");
         serverCardLayout.show(serverCards, "console");
     }
@@ -331,6 +339,7 @@ final class ServersTab {
 
     void serverDialog(Config.Server existing) {
         boolean isNew = existing == null;
+        if (!isNew && busy(existing.name)) { app.info("Stop \"" + existing.name + "\" before editing it."); return; }
         JTextField nameF = new JTextField(isNew ? "" : existing.name, 18);
         JComboBox<String> verF = new JComboBox<>(new String[]{"26.3"});
         verF.setEnabled(false);   // Reality Client only hosts 26.3 servers
@@ -385,12 +394,15 @@ final class ServersTab {
         try { port = Integer.parseInt(portF.getText().trim()); } catch (Exception ignore) { }
         if (port < 1 || port > 65535) { app.info("Port must be between 1 and 65535."); return; }
         String bindIp = ipF.getText().trim();
+        Config.Server sameName = findServer(nm);
+        if (sameName != null && sameName != existing) { app.info("A server named \"" + nm + "\" already exists."); return; }
         if (isNew) {
-            if (findServer(nm) != null) { app.info("A server named \"" + nm + "\" already exists."); return; }
             Config.Server ns = new Config.Server(nm, ver, loader, ram);
             ns.port = port; ns.bindIp = bindIp; ns.tunnel = tunnelF.isSelected();
+            ns.folder = app.config.freeServerFolder(nm);
             app.config.servers.add(ns);
         } else {
+            if (!nm.equals(existing.name)) { serverHosts.remove(existing.name); serverLogs.remove(existing.name); }
             existing.name = nm; existing.version = ver; existing.loader = loader; existing.ramMb = ram;
             existing.port = port; existing.bindIp = bindIp; existing.tunnel = tunnelF.isSelected();
         }

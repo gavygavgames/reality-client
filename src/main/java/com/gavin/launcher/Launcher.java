@@ -121,12 +121,41 @@ public final class Launcher {
     /** Running games keyed by an instance key (e.g. profile name) so one can be stopped. */
     private static final java.util.Map<String, Process> PROCESSES = new java.util.concurrent.ConcurrentHashMap<>();
 
-    /** Force-close the game launched under this key (Dawn-style Stop). */
+    /** Close the game launched under this key like its own X button would, so the world saves first. Waits for it. */
     static void stop(String key) {
-        Process p = PROCESSES.remove(key);
-        if (p != null) {
-            try { p.descendants().forEach(ProcessHandle::destroyForcibly); p.destroyForcibly(); } catch (Exception ignored) { }
-        }
+        Process p = PROCESSES.get(key);
+        if (p != null) closeGently(p);
+    }
+
+    /** Ends a frozen game right away, without saving. */
+    static void kill(String key) {
+        Process p = PROCESSES.get(key);
+        if (p != null) { p.descendants().forEach(ProcessHandle::destroyForcibly); p.destroyForcibly(); }
+    }
+
+    static boolean isRunning(String key) { return PROCESSES.containsKey(key); }
+
+    /** Closes every running game, saving first. Waits until they're gone. */
+    static void stopAll() {
+        List<Thread> closers = RUNNING.stream().map(p -> Thread.ofVirtual().start(() -> closeGently(p))).toList();
+        for (Thread t : closers) try { t.join(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); return; }
+    }
+
+    private static void closeGently(Process p) {
+        try {
+            boolean asked = false;
+            if (OS.equals("windows")) {      // without /F this only presses the window's X
+                Process ask = new ProcessBuilder("taskkill", "/PID", String.valueOf(p.pid())).redirectErrorStream(true).start();
+                ask.getInputStream().readAllBytes();
+                asked = ask.waitFor() == 0;
+            } else {
+                asked = p.supportsNormalTermination();
+                p.destroy();
+            }
+            if (asked && p.waitFor(90, TimeUnit.SECONDS)) return;
+        } catch (Exception ignored) { }
+        p.descendants().forEach(ProcessHandle::destroyForcibly);
+        p.destroyForcibly();
     }
     static {
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
@@ -393,16 +422,16 @@ public final class Launcher {
         AtomicInteger done = new AtomicInteger();
         System.out.println("  downloading " + total + " asset objects...");
 
+        java.util.Queue<String> failed = new java.util.concurrent.ConcurrentLinkedQueue<>();
         ExecutorService pool = Executors.newFixedThreadPool(16);
         for (Map.Entry<String, JsonElement> e : objects.entrySet()) {
             String hash = e.getValue().getAsJsonObject().get("hash").getAsString();
             String sub = hash.substring(0, 2);
             Path dest = ASSETS.resolve("objects").resolve(sub).resolve(hash);
             pool.submit(() -> {
-                try {
-                    download(ASSET_HOST + sub + "/" + hash, dest, hash);
-                } catch (Exception ex) {
-                    System.out.println("  !! asset failed: " + hash + " (" + ex.getMessage() + ")");
+                for (int attempt = 1; attempt <= 2; attempt++) {
+                    try { download(ASSET_HOST + sub + "/" + hash, dest, hash); break; }
+                    catch (Exception ex) { if (attempt == 2) failed.add(hash + " (" + ex.getMessage() + ")"); }
                 }
                 int d = done.incrementAndGet();
                 progress("Assets", d, total);
@@ -416,6 +445,11 @@ public final class Launcher {
             pool.shutdownNow();                 // Stop pressed mid-download → abort
             Thread.currentThread().interrupt();
             throw cancel;
+        }
+        if (!failed.isEmpty()) {
+            System.out.println("  !! assets failed: " + failed);
+            throw new java.io.IOException(failed.size() + " game file" + (failed.size() == 1 ? "" : "s")
+                    + " couldn't be downloaded. Check your internet and press Play again.");
         }
         System.out.println("  assets ok");
     }
@@ -445,8 +479,9 @@ public final class Launcher {
      * @param fabric       Fabric launch spec for a modded profile, or null for vanilla
      * @param session      a signed-in Microsoft session (online play + real skin), or null for offline
      * @param instanceKey  a key (e.g. profile name) this game can be {@link #stop(String)}ped by, or null
+     * @return the game's exit code (0 = closed normally)
      */
-    static void launch(JsonObject v, String version, String playerName,
+    static int launch(JsonObject v, String version, String playerName,
                        Path gameDir, int ramMb, Fabric.Spec fabric, Auth.Session session,
                        String instanceKey) throws Exception {
         Path versionDir = VERSIONS.resolve(version);
@@ -597,6 +632,7 @@ public final class Launcher {
             if (instanceKey != null) PROCESSES.remove(instanceKey);
         }
         System.out.println("== Minecraft exited (code " + code + ") ==");
+        return code;
     }
 
     /** Appends manifest argument entries (plain strings or rule-gated objects) after substitution. */
@@ -658,7 +694,15 @@ public final class Launcher {
         if (Files.exists(dest) && (sha1 == null || sha1.equals(sha1(dest)))) return;
         Files.createDirectories(dest.getParent());
         byte[] data = getBytes(url);
-        Files.write(dest, data);
+        Path part = Files.createTempFile(dest.getParent(), "download", ".part");
+        try {
+            Files.write(part, data);
+            if (sha1 != null && !sha1.equals(sha1(part)))
+                throw new java.io.IOException("a download was damaged: " + dest.getFileName());
+            Files.move(part, dest, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            Files.deleteIfExists(part);
+        }
     }
 
     static String getString(String url) throws Exception {

@@ -111,6 +111,14 @@ public final class Mods {
         return n.replace(".jar.disabled", "").replace(".jar", "");
     }
 
+    /** Whether the jar says it works on this Minecraft version. */
+    static boolean isFor(Path jar, String mcVersion) {
+        JsonObject m = readModJson(jar);
+        if (m == null) return false;
+        JsonElement mc = rules(m, "depends").get("minecraft");
+        return mc == null || FabricVersion.matches(mcVersion, mc);
+    }
+
     /** The mod's fabric id, or "" if it isn't a Fabric mod. */
     public static String modId(Path jar) {
         JsonObject m = readModJson(jar);
