@@ -96,6 +96,7 @@ public final class Fabric {
 
         // libraries: {"name":"group:artifact:version[:classifier]","url":"https://maven…/"}
         List<String> cp = new ArrayList<>();
+        List<java.util.concurrent.Callable<?>> downloads = new ArrayList<>();
         for (JsonElement e : profile.getAsJsonArray("libraries")) {
             JsonObject lib = e.getAsJsonObject();
             String name = lib.get("name").getAsString();
@@ -104,9 +105,11 @@ public final class Fabric {
             String relPath = mavenPath(name);
             Path dest = Launcher.librariesDir().resolve(relPath);
             String sha1 = lib.has("sha1") ? lib.get("sha1").getAsString() : null;
-            Launcher.download(base + relPath, dest, sha1);
+            String url = base + relPath;
+            downloads.add(() -> { Launcher.download(url, dest, sha1); return null; });
             cp.add(dest.toAbsolutePath().toString());
         }
+        Launcher.together(8, downloads, n -> { });
 
         // extra JVM args Fabric may ask for (usually plain strings)
         List<String> jvm = new ArrayList<>();

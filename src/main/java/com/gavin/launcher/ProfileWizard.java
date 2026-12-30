@@ -245,10 +245,8 @@ final class ProfileWizard {
 
             if (optimized) {
                 System.out.println("== Adding optimization pack ==");
-                for (String slug : ModrinthBrowser.OPTIMIZATION_SLUGS) {
-                    try { System.out.println("  + " + Mods.installMod(slug, modsDir, p.version)); }
-                    catch (Exception ex) { System.out.println("  (skipped " + slug + ": " + ex.getMessage() + ")"); }
-                }
+                try { Mods.installMods(List.of(ModrinthBrowser.OPTIMIZATION_SLUGS), modsDir, p.version); }
+                catch (Exception ex) { System.out.println("  (stopped: " + ex.getMessage() + ")"); }
             }
             // Every Fabric profile ships with the built-in Reality Mods.
             if ("fabric".equalsIgnoreCase(p.loader)) {

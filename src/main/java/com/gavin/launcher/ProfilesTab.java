@@ -709,7 +709,8 @@ final class ProfilesTab {
         if (app.selProfile >= app.config.profiles.size()) app.selProfile = app.config.profiles.size() - 1;
         if (app.selProfile < 0) app.selProfile = 0;
         updateProfileCounts();
-        if (profileCardHost != null) {
+        // Only the screen that's open is rebuilt; the others are when you go to them.
+        if (profileCardHost != null && app.currentCard.equals("profiles")) {
             profileCardHost.removeAll();
             int shown = 0;
             for (int i = 0; i < app.config.profiles.size(); i++) {
@@ -726,7 +727,7 @@ final class ProfilesTab {
             profileCardHost.revalidate();
             profileCardHost.repaint();
         }
-        if (app.homeTab.homeProfileHost != null) {
+        if (app.homeTab.homeProfileHost != null && app.currentCard.equals("home")) {
             app.homeTab.homeProfileHost.removeAll();
             for (int i = 0; i < app.config.profiles.size(); i++) {
                 app.homeTab.homeProfileHost.add(profileCard(app.config.profiles.get(i), i, true));

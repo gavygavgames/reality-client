@@ -9,9 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
+import java.util.concurrent.Callable;
 
 /**
  * The Java each Minecraft version was made for, downloaded from Mojang into {@code run/java/<name>} the first
@@ -63,29 +61,21 @@ final class JavaRuntimes {
         Launcher.download(source.get("url").getAsString(), manifest, source.get("sha1").getAsString());
         JsonObject files = GSON.fromJson(Files.readString(manifest), JsonObject.class).getAsJsonObject("files");
 
-        ExecutorService pool = Executors.newFixedThreadPool(8);
-        try {
-            List<Future<?>> jobs = new ArrayList<>();
-            for (var e : files.entrySet()) {
-                JsonObject f = e.getValue().getAsJsonObject();
-                if (!"file".equals(f.get("type").getAsString())) continue;
-                Path dest = home.resolve(e.getKey()).normalize();
-                if (!dest.startsWith(home)) throw new IOException("unexpected file in the Java download: " + e.getKey());
-                JsonObject raw = f.getAsJsonObject("downloads").getAsJsonObject("raw");
-                boolean program = f.has("executable") && f.get("executable").getAsBoolean();
-                jobs.add(pool.submit(() -> {
-                    Launcher.download(raw.get("url").getAsString(), dest, raw.get("sha1").getAsString());
-                    if (program && !WINDOWS) dest.toFile().setExecutable(true);
-                    return null;
-                }));
-            }
-            int done = 0;
-            for (Future<?> job : jobs) {
-                try { job.get(); }
-                catch (java.util.concurrent.ExecutionException ex) { throw (Exception) ex.getCause(); }
-                Launcher.progress("Java", ++done, jobs.size());
-            }
-        } finally { pool.shutdownNow(); }
+        List<Callable<?>> jobs = new ArrayList<>();
+        for (var e : files.entrySet()) {
+            JsonObject f = e.getValue().getAsJsonObject();
+            if (!"file".equals(f.get("type").getAsString())) continue;
+            Path dest = home.resolve(e.getKey()).normalize();
+            if (!dest.startsWith(home)) throw new IOException("unexpected file in the Java download: " + e.getKey());
+            JsonObject raw = f.getAsJsonObject("downloads").getAsJsonObject("raw");
+            boolean program = f.has("executable") && f.get("executable").getAsBoolean();
+            jobs.add(() -> {
+                Launcher.download(raw.get("url").getAsString(), dest, raw.get("sha1").getAsString());
+                if (program && !WINDOWS) dest.toFile().setExecutable(true);
+                return null;
+            });
+        }
+        Launcher.together(8, jobs, n -> Launcher.progress("Java", n, jobs.size()));
         Files.writeString(home.resolve(".done"), "");
     }
 

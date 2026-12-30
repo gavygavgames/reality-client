@@ -221,6 +221,34 @@ public final class Auth {
 
     private static String enc(String s) { return URLEncoder.encode(s, StandardCharsets.UTF_8); }
 
+    // ------------------------------------------------------------- remembered sign-ins
+
+    private static final long REMEMBER_MS = 12 * 3600_000L;
+    private record Remembered(Session session, long until) { }
+    /** Sign-ins by account name. Only in memory: closing the launcher forgets them. */
+    private static final java.util.Map<String, Remembered> REMEMBERED = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** Signs in, or reuses a sign-in from the last 12 hours if Minecraft still accepts it. Keeps the account's token up to date. */
+    static Session session(String clientId, Config.Account a, Progress p) throws Exception {
+        Remembered r = REMEMBERED.get(a.name);
+        if (r != null && r.session.refreshToken.equals(a.refreshToken) && System.currentTimeMillis() < r.until && accepted(r.session)) {
+            say(p, "Already signed in as " + a.name);
+            return r.session;
+        }
+        REMEMBERED.remove(a.name);
+        Session s = refresh(clientId, a.refreshToken, p);
+        a.uuid = s.uuid;
+        a.refreshToken = s.refreshToken;
+        REMEMBERED.put(a.name, new Remembered(s, System.currentTimeMillis() + REMEMBER_MS));
+        return s;
+    }
+
+    private static boolean accepted(Session s) throws Exception {
+        int code = HTTP.send(HttpRequest.newBuilder(URI.create("https://api.minecraftservices.com/minecraft/profile"))
+                .header("Authorization", "Bearer " + s.accessToken).GET().build(), HttpResponse.BodyHandlers.discarding()).statusCode();
+        return code / 100 == 2;
+    }
+
     // ------------------------------------------------------------- refresh (silent re-login)
 
     public static Session refresh(String clientId, String refreshToken, Progress progress) throws Exception {

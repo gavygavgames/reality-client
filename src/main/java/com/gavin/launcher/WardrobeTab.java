@@ -111,7 +111,7 @@ final class WardrobeTab {
                     SwingUtilities.invokeLater(() -> officialCapeStatus.setText("Sign in first."));
                     return;
                 }
-                Auth.Session s = Auth.refresh(app.clientId(), acct.refreshToken, m -> System.out.println("  " + m));
+                Auth.Session s = Auth.session(app.clientId(), acct, m -> System.out.println("  " + m));
                 com.google.gson.JsonArray capes = Auth.listCapes(s.accessToken);
                 SwingUtilities.invokeLater(() -> {
                     officialCapeIds.clear();
@@ -146,7 +146,7 @@ final class WardrobeTab {
                         SwingUtilities.invokeLater(() -> officialCapeStatus.setText("Sign in first."));
                         return;
                     }
-                    Auth.Session s = Auth.refresh(app.clientId(), acct.refreshToken, m -> System.out.println("  " + m));
+                    Auth.Session s = Auth.session(app.clientId(), acct, m -> System.out.println("  " + m));
                     Auth.setActiveCape(s.accessToken, capeId);
                     SwingUtilities.invokeLater(() -> {
                         officialCapeStatus.setText("Equipped — rejoin to see it in game.");

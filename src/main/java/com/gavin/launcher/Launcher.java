@@ -359,13 +359,12 @@ public final class Launcher {
         System.out.println("  client.jar ok");
 
         // 2) libraries (+ extract any natives)
-        int libCount = 0, libIdx = 0;
+        AtomicInteger libCount = new AtomicInteger();
         JsonArray libs = v.getAsJsonArray("libraries");
-        int libTotal = libs.size();
-        for (JsonElement e : libs) {
-            if (installLibrary(e.getAsJsonObject(), version)) libCount++;
-            progress("Libraries", ++libIdx, libTotal);
-        }
+        together(8, libs.asList().stream().map(e -> (java.util.concurrent.Callable<?>) () -> {
+            if (installLibrary(e.getAsJsonObject(), version)) libCount.incrementAndGet();
+            return null;
+        }).toList(), n -> progress("Libraries", n, libs.size()));
         System.out.println("  " + libCount + " libraries ok");
 
         // 3) assets
@@ -715,6 +714,26 @@ public final class Launcher {
     /** Shared libraries directory (used by the Fabric engine too). */
     static Path librariesDir() { return LIBRARIES; }
     static Path versionsDir() { return VERSIONS; }
+
+    /** Runs jobs several at a time and waits for all of them. Stops at the first problem, or when Stop is pressed. */
+    static void together(int atOnce, List<? extends java.util.concurrent.Callable<?>> jobs, java.util.function.IntConsumer done) throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(atOnce);
+        try {
+            var finished = new java.util.concurrent.ExecutorCompletionService<Object>(pool);
+            for (var job : jobs) finished.submit(() -> job.call());
+            for (int i = 1; i <= jobs.size(); i++) {
+                try { finished.take().get(); }
+                catch (java.util.concurrent.ExecutionException ex) {
+                    if (ex.getCause() instanceof Exception e) throw e;
+                    throw new RuntimeException(ex.getCause());
+                }
+                done.accept(i);
+            }
+        } finally {
+            pool.shutdownNow();
+            pool.close();
+        }
+    }
 
     /** Downloads url to dest unless dest already exists with the right SHA-1. */
     static void download(String url, Path dest, String sha1) throws Exception {

@@ -186,7 +186,6 @@ public final class LauncherGui {
         frame.setVisible(true);
 
         showCard("home");
-        profilesTab.refreshProfiles();
         wardrobeTab.refreshAvatar();
         accountsUi.refreshAccount();
         versionsUi.loadVersions();
@@ -547,7 +546,7 @@ public final class LauncherGui {
         ensureCardBuilt(card);
         cardLayout.show(cards, card);
         for (NavButton b : navButtons) b.setActive(b.getActionCommand().equals(card));
-        if (card.equals("profiles")) profilesTab.refreshProfiles();
+        if (card.equals("profiles") || card.equals("home")) profilesTab.refreshProfiles();
         if (card.equals("mods")) contentTab.refreshMods();
         if (card.equals("worlds")) worldsTab.refreshWorlds();
         if (card.equals("logs")) logsTab.refreshLogs();
