@@ -676,7 +676,18 @@ public final class Launcher {
         return resp.body();
     }
 
-    private static String sha1(Path file) throws Exception {
+    /** POSTs JSON and returns the reply, or null when the server says "not found". */
+    static String postJson(String url, String json) throws Exception {
+        HttpRequest req = HttpRequest.newBuilder(URI.create(url)).timeout(java.time.Duration.ofSeconds(30))
+                .header("User-Agent", "GavinLauncher/1.0").header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(json)).build();
+        HttpResponse<String> resp = HTTP.send(req, HttpResponse.BodyHandlers.ofString());
+        if (resp.statusCode() == 404) return null;
+        if (resp.statusCode() != 200) throw new RuntimeException("HTTP " + resp.statusCode() + " for " + url);
+        return resp.body();
+    }
+
+    static String sha1(Path file) throws Exception {
         MessageDigest md = MessageDigest.getInstance("SHA-1");
         try (InputStream in = Files.newInputStream(file)) {
             byte[] buf = new byte[8192];
