@@ -1,6 +1,6 @@
 # Reality Client — Project Handoff
 
-Last updated: 2026-12-18. Owner: Gavin (gavygavgames). This doc hands the project to another agent: what it is, how to build/ship it, what's done, and what's left.
+Last updated: 2026-12-30. Owner: Gavin (gavygavgames). This doc hands the project to another agent: what it is, how to build/ship it, what's done, and what's left.
 
 ## Working style (read first)
 - **Keep replies short.** No long summary reports after work.
@@ -39,7 +39,7 @@ Last updated: 2026-12-18. Owner: Gavin (gavygavgames). This doc hands the projec
 cd C:\Users\gavin\Documents\Projects\mc-launcher
 .\gradlew.bat build -q
 ```
-Output: `build\libs\mc-launcher.jar`. Dependency jars: `build\deps\` (via `copyLibs` task). Version string lives in `LauncherGui.java`: `static final String VERSION = "x.y"` — bump it each release (the auto-updater compares it to the GitHub tag).
+Output: `build\libs\mc-launcher-<VERSION>.jar` (a plain `mc-launcher.jar` in that folder is an old leftover). Copy it over the installed `app\mc-launcher.jar`; the installed name has no version. Dependency jars: `build\deps\` (via `copyLibs` task). Version string lives in `LauncherGui.java`: `static final String VERSION = "x.y"` — bump it each release (the auto-updater compares it to the GitHub tag).
 
 ### Build a Fabric mod per MC version
 JDK: `C:/Program Files/Java/jdk-25`. Loom 1.17-SNAPSHOT, loader 0.20.1, Mojang mappings.
@@ -125,6 +125,12 @@ Screens reach shared things through `app.` (for example `app.config`, `app.info(
 
 
 - **Auth**: browser email-picker MS sign-in (auth-code + PKCE, `prompt=select_account`). Auto-skips Dawn's Feather on launch. Dawn profiles imported (shared gameDirs, not copied). Token stored in `run\`.
+- **Offline launch (singleplayer only)**: if Microsoft sign-in fails with a network error AND Mojang's download server can't be reached (`Launcher.hasInternet()`), `GameRunner` plays with the saved account instead (`Auth.offlineSession`: same name + UUID, so singleplayer inventories stay the same; no real token). With internet nothing changes, and a rejected sign-in still refuses to launch.
+  - Needs an account that signed in here before. Accounts are only saved after Mojang confirms they own the game. Keep it that way: never add an "offline name" box.
+  - Singleplayer only = the game's own `--disableMultiplayer` argument, which greys out Multiplayer and Realms. `Launcher.canDisableMultiplayer` checks that the version knows it; versions that don't are refused offline. "Open to LAN" is not blocked.
+  - Only uses files already on disk: `Launcher.installOffline` (saved version json + hash checks) and `Fabric.installOffline` (reads `run\versions\<mc>\fabric.json`, saved by every online `Fabric.install`). Missing files show a "press Play once with internet" message. The mod dependency check is skipped offline.
+  - `Fabric.saveMissingProfiles` runs at startup and saves `fabric.json` for versions downloaded before this feature existed.
+  - Test it without touching the PC's internet: run the launcher with `-Djdk.net.hosts.file=<file with only localhost in it>`, which breaks DNS for that Java process only (set it through `JAVA_TOOL_OPTIONS` to cover the game too).
 - **Auto-updater** (`Updater.java`): GETs `/releases/latest`, strips leading v, numeric `isNewer(tag, VERSION)`, requires a `.exe` asset. Shows "Update to X" button → downloads + runs installer + `System.exit(0)`.
 - **Profiles tab**: create/edit profiles, per-version Java override, custom banner image, "Open folder" button → the highlighted profile's own game folder (Dawn-based profiles point into `%APPDATA%\.dawn\profiles\...`, so they are not under `run\profiles`). Before 2.3 it opened an empty `run\run\profiles`.
   - Profiles toolbar "Open folder" opens `run\profiles`, which lists EVERY profile: `SharedFolders.linkProfileShortcuts` makes a junction `run\profiles\<name>` for each profile whose folder lives elsewhere (Dawn imports, `%APPDATA%\.dawn\profiles\...\.minecraft`), and removes junctions for deleted profiles (links only, never real folders). Runs at startup and on each click.

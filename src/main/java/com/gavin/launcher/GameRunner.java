@@ -93,28 +93,43 @@ final class GameRunner {
                     if (stored != null) { stored.uuid = session.uuid; stored.refreshToken = session.refreshToken; }
                     app.config.save();
                 } catch (Exception authEx) {
-                    System.out.println("!! sign-in failed: " + authEx.getMessage());
-                    SwingUtilities.invokeLater(() ->
-                            app.info("Couldn't sign in as " + acct.name + ". Re-add that account in Settings."));
+                    session = authEx instanceof java.io.IOException && !Launcher.hasInternet()
+                            ? Auth.offlineSession(acct) : null;
+                    if (session == null) {
+                        System.out.println("!! sign-in failed: " + authEx.getMessage());
+                        SwingUtilities.invokeLater(() ->
+                                app.info("Couldn't sign in as " + acct.name + ". Re-add that account in Settings."));
+                        return;
+                    }
+                    System.out.println("== No internet: playing offline as " + acct.name + ", singleplayer only ==");
+                }
+                final boolean offline = session.offline;
+                JsonObject v = offline ? Launcher.installOffline(p.version) : Launcher.install(p.version);
+                if (offline && !Launcher.canDisableMultiplayer(p.version)) {
+                    SwingUtilities.invokeLater(() -> app.info("Minecraft " + p.version
+                            + " is too old to be limited to singleplayer, so it needs internet to start."));
                     return;
                 }
-                JsonObject v = Launcher.install(p.version);
                 Fabric.Spec fabric = null;
                 if ("fabric".equalsIgnoreCase(p.loader)) {
                     System.out.println("== Setting up Fabric ==");
-                    fabric = Fabric.install(p.version);
+                    fabric = offline ? Fabric.installOffline(p.version) : Fabric.install(p.version);
                 }
                 SharedFolders.linkProfile(p);   // packs/shaders/schematics/screenshots shared by all profiles
                 Path gameDir = LauncherGui.ROOT.resolve(p.gameDir);
                 final Auth.Session fs = session;
                 SwingUtilities.invokeLater(() -> {
                     app.progress.setIndeterminate(true);
-                    app.progress.setString(fs.name + " playing " + p.name);
+                    app.progress.setString(fs.name + " playing " + p.name
+                            + (offline ? " (no internet, singleplayer only)" : ""));
                     if (app.config.minimizeOnPlay && app.frame != null) app.frame.setState(Frame.ICONIFIED);
                 });
                 long startedAt = System.currentTimeMillis();
                 Launcher.launch(v, p.version, fs.name, gameDir, p.ramMb, fabric, fs, p.name); // blocks until it closes
                 checkCrash(gameDir, startedAt);
+            } catch (Launcher.NotDownloadedException ex) {
+                System.out.println("!! " + ex.getMessage());
+                SwingUtilities.invokeLater(() -> app.info(ex.getMessage()));
             } catch (Exception ex) {
                 System.out.println("!! " + ex);
                 for (StackTraceElement s : ex.getStackTrace()) System.out.println("    at " + s);

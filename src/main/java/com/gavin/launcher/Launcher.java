@@ -49,6 +49,7 @@ public final class Launcher {
     private static final Gson GSON = new Gson();
     private static final HttpClient HTTP = HttpClient.newBuilder()
             .followRedirects(HttpClient.Redirect.NORMAL)
+            .connectTimeout(java.time.Duration.ofSeconds(10))
             .build();
 
     // Where everything lives (kept inside the project so it's easy to find / wipe).
@@ -232,6 +233,50 @@ public final class Launcher {
         return out;
     }
 
+    /** Something needed for an offline launch was never downloaded (the message is shown to the player). */
+    static final class NotDownloadedException extends Exception {
+        NotDownloadedException(String what) {
+            super(what + " isn't fully downloaded yet.\nConnect to the internet and press Play once, then it works offline.");
+        }
+    }
+
+    /** False only when Mojang's download server can't be reached at all. */
+    static boolean hasInternet() throws InterruptedException {
+        try {
+            HTTP.send(HttpRequest.newBuilder(URI.create(MANIFEST)).timeout(java.time.Duration.ofSeconds(15))
+                    .method("HEAD", HttpRequest.BodyPublishers.noBody()).build(),
+                    HttpResponse.BodyHandlers.discarding());
+            return true;
+        } catch (java.io.IOException e) {
+            return false;
+        }
+    }
+
+    /** Like {@link #install} but only uses files that are already on disk. */
+    static JsonObject installOffline(String version) throws Exception {
+        System.out.println("== Checking downloaded files for " + version + " ==");
+        Path versionJson = VERSIONS.resolve(version).resolve(version + ".json");
+        if (!Files.exists(versionJson)) throw new NotDownloadedException("Minecraft " + version);
+        JsonObject v = GSON.fromJson(Files.readString(versionJson), JsonObject.class);
+        try {
+            installFiles(v, version);
+        } catch (java.io.IOException e) {
+            throw new NotDownloadedException("Minecraft " + version);
+        }
+        return v;
+    }
+
+    /** True if this version understands --disableMultiplayer (older ones ignore it). */
+    static boolean canDisableMultiplayer(String version) throws Exception {
+        try (var jar = new java.util.zip.ZipFile(VERSIONS.resolve(version).resolve(version + ".jar").toFile())) {
+            ZipEntry main = jar.getEntry("net/minecraft/client/main/Main.class");
+            if (main == null) return false;
+            try (InputStream in = jar.getInputStream(main)) {
+                return new String(in.readAllBytes(), StandardCharsets.ISO_8859_1).contains("disableMultiplayer");
+            }
+        }
+    }
+
     /** Downloads everything for a version and returns its parsed version JSON. */
     static JsonObject install(String version) throws Exception {
         System.out.println("== Installing " + version + " ==");
@@ -252,6 +297,14 @@ public final class Launcher {
         byte[] versionJsonBytes = getBytes(versionUrl);
         Files.write(versionJsonPath, versionJsonBytes);
         JsonObject v = GSON.fromJson(new String(versionJsonBytes, StandardCharsets.UTF_8), JsonObject.class);
+        installFiles(v, version);
+        System.out.println("== " + version + " installed ==");
+        return v;
+    }
+
+    /** Client jar, libraries and assets; files already on disk with the right hash aren't downloaded again. */
+    private static void installFiles(JsonObject v, String version) throws Exception {
+        Path versionDir = VERSIONS.resolve(version);
 
         // 1) client jar
         JsonObject client = v.getAsJsonObject("downloads").getAsJsonObject("client");
@@ -271,9 +324,6 @@ public final class Launcher {
 
         // 3) assets
         installAssets(v);
-
-        System.out.println("== " + version + " installed ==");
-        return v;
     }
 
     /** Returns true if this library applies to our OS (so it belongs on the classpath). */
@@ -436,8 +486,9 @@ public final class Launcher {
         Files.createDirectories(gameDir.resolve("mods"));
 
         // Fabric profiles: guarantee Fabric API + any mod dependencies are present
-        if (fabric != null) {
-            disableIncompatibleMods(gameDir.resolve("mods"));
+        boolean offline = session != null && session.offline;
+        if (fabric != null) disableIncompatibleMods(gameDir.resolve("mods"));
+        if (fabric != null && !offline) {
             System.out.println("== Checking Fabric API + mod dependencies ==");
             Mods.ensureDependencies(gameDir.resolve("mods"), version);
         }
@@ -522,11 +573,13 @@ public final class Launcher {
             }
         }
 
+        if (offline) command.add("--disableMultiplayer");   // greys out Multiplayer on the title screen
+
         if (Thread.currentThread().isInterrupted()) {   // Stop pressed before the game spawned
             throw new InterruptedException("Launch cancelled");
         }
         System.out.println("== Launching " + version + (fabric != null ? " + Fabric" : "")
-                + " as " + name + (session != null ? " (online) ==" : " (offline) =="));
+                + " as " + name + (session != null && !offline ? " (online) ==" : " (offline) =="));
         ProcessBuilder pb = new ProcessBuilder(command)
                 .directory(gameDir.toAbsolutePath().toFile());
         pb.redirectErrorStream(true);            // merge stderr into stdout
@@ -598,6 +651,7 @@ public final class Launcher {
 
     /** Shared libraries directory (used by the Fabric engine too). */
     static Path librariesDir() { return LIBRARIES; }
+    static Path versionsDir() { return VERSIONS; }
 
     /** Downloads url to dest unless dest already exists with the right SHA-1. */
     static void download(String url, Path dest, String sha1) throws Exception {
