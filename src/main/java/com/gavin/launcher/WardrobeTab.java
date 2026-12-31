@@ -73,7 +73,12 @@ final class WardrobeTab {
         return null;
     }
 
+    /** Reality Tag doesn't send anything bigger to other players. */
+    static final long MAX_BYTES = 1 << 20;
+
     private Path toShelf(String kind, Path file, String name) throws java.io.IOException {
+        if (Files.size(file) > MAX_BYTES) throw new java.io.IOException("it is " + LauncherGui.humanSize(Files.size(file))
+                + ", and the most is 1 MB, so it can't slow the game down for others");
         Path same = onShelf(kind, file);
         if (same != null) return same;
         Files.createDirectories(shelf(kind));

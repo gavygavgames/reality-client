@@ -606,6 +606,7 @@ public final class Launcher {
             command.add("-XX:MaxTenuringThreshold=1");
         }
         command.addAll(extra);
+        command.add("-Dreality.wardrobe=" + WardrobeTab.shelf("").toAbsolutePath().normalize());   // for the wardrobe in the game
 
         // JVM arguments (1.13+ provide them; older versions get sensible defaults)
         if (v.has("arguments")) {
