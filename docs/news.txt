@@ -1,0 +1,5 @@
+# This is the "Server news" card on the launcher's Home screen.
+# To post news: write a title on the first line below, and the text on the lines under it (6 lines at most).
+# Everyone sees it the next time they open the launcher. It can take 5 minutes to update.
+# To take it away, delete your lines again. Lines that start with # are never shown.
+# This file is public, so don't put anything private in it.
