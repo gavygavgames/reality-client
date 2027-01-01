@@ -16,9 +16,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
+import java.util.concurrent.Callable;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
@@ -146,23 +144,10 @@ final class Modpacks {
     }
 
     private static void downloadAll(List<Download> downloads, Progress progress) throws Exception {
-        ExecutorService pool = Executors.newFixedThreadPool(6);
-        try {
-            List<Future<?>> jobs = new ArrayList<>();
-            for (Download d : downloads) jobs.add(pool.submit(() -> {
-                if (!isOthersFile(d.dest)) Launcher.download(d.url, d.dest, d.sha1);
-                return null;
-            }));
-            int done = 0;
-            for (Future<?> job : jobs) {
-                try { job.get(); }
-                catch (java.util.concurrent.ExecutionException ex) { throw (Exception) ex.getCause(); }
-                progress.update(++done, jobs.size());
-            }
-        } finally {
-            pool.shutdownNow();
-            pool.awaitTermination(10, java.util.concurrent.TimeUnit.SECONDS);
-        }
+        Launcher.together(6, downloads.stream().map(d -> (Callable<?>) () -> {
+            if (!isOthersFile(d.dest)) Launcher.download(d.url, d.dest, d.sha1);
+            return null;
+        }).toList(), n -> progress.update(n, downloads.size()));
     }
 
     private static void unpack(ZipFile zip, String folder, Path dir) throws IOException {

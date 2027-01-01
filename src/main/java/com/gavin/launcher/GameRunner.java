@@ -234,14 +234,14 @@ final class GameRunner {
     /** Signs in with the saved token; one short network hiccup is tried again. */
     private Auth.Session signIn(Config.Account acct) throws Exception {
         try {
-            return Auth.refresh(app.clientId(), acct.refreshToken, m -> System.out.println("  " + m));
+            return Auth.session(app.clientId(), acct, m -> System.out.println("  " + m));
         } catch (InterruptedException stopped) {
             throw stopped;
         } catch (Exception first) {
             if (needsNewSignIn(first)) throw first;
             System.out.println("  (sign-in hiccup, trying once more: " + reason(first) + ")");
             Thread.sleep(2000);
-            return Auth.refresh(app.clientId(), acct.refreshToken, m -> System.out.println("  " + m));
+            return Auth.session(app.clientId(), acct, m -> System.out.println("  " + m));
         }
     }
 

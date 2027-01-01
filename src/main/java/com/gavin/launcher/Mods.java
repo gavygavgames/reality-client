@@ -202,12 +202,13 @@ public final class Mods {
             }
         }
         try {
-            Set<Path> targets = new HashSet<>();
-            for (Plan p : folder) {
-                if (!jars.contains(p.jar)) continue;
+            Set<Path> targets = java.util.concurrent.ConcurrentHashMap.newKeySet();
+            Launcher.together(6, folder.stream().filter(p -> jars.contains(p.jar)).map(p -> (java.util.concurrent.Callable<?>) () -> {
                 try { findUpdate(p, modsDir, mcVersion, targets); }
+                catch (InterruptedException stopped) { throw stopped; }
                 catch (Exception ex) { p.next = null; p.result = new UpdateResult(UpdateState.FAILED, ex.getMessage()); }
-            }
+                return null;
+            }).toList(), n -> { });
             holdBackClashes(folder, mcVersion);
             List<Plan> updates = folder.stream().filter(p -> p.next != null).toList();
             swapJars(updates);
@@ -613,17 +614,22 @@ public final class Mods {
         Set<String> present = new HashSet<>();
         List<String> needed = new ArrayList<>();
         scanInstalled(modsDir, present, needed);
-        int added = 0;
-        for (String slug : OPTIMIZATION) {
-            if (present.contains(slug) || present.contains(slug.replace("-", ""))) {
-                System.out.println("  " + slug + " already installed");
-                continue;
-            }
-            try { System.out.println("  + " + installMod(slug, modsDir, mcVersion)); added++; }
-            catch (Exception ex) { System.out.println("  (skipped " + slug + ": " + ex.getMessage() + ")"); }
-        }
+        List<String> missing = java.util.Arrays.stream(OPTIMIZATION).filter(s -> !present.contains(s) && !present.contains(s.replace("-", ""))).toList();
+        int added = installMods(missing, modsDir, mcVersion);
         ensureDependencies(modsDir, mcVersion);
         return added;
+    }
+
+    /** Downloads several Modrinth mods at a time. Returns how many worked; the others are named in the log. */
+    static int installMods(List<String> slugs, Path modsDir, String mcVersion) throws Exception {
+        var added = new java.util.concurrent.atomic.AtomicInteger();
+        Launcher.together(6, slugs.stream().map(slug -> (java.util.concurrent.Callable<?>) () -> {
+            try { System.out.println("  + " + installMod(slug, modsDir, mcVersion)); added.incrementAndGet(); }
+            catch (InterruptedException stopped) { throw stopped; }
+            catch (Exception ex) { System.out.println("  (skipped " + slug + ": " + ex.getMessage() + ")"); }
+            return null;
+        }).toList(), n -> { });
+        return added.get();
     }
 
     /** Download a Modrinth mod (by slug) for this MC version into modsDir. Returns the filename. */

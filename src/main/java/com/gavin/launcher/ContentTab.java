@@ -323,7 +323,7 @@ final class ContentTab {
     }
 
     void refreshMods() {
-        if (contentListHost == null) return;
+        if (contentListHost == null || !app.currentCard.equals("mods")) return;   // showCard refreshes it when it's opened
         Config.Profile p = app.config.selected();
         if (app.contentProfileBox != null) app.fillProfileBox(app.contentProfileBox);
         styleCatBar();

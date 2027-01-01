@@ -192,6 +192,10 @@ final class SettingsTab {
             app.openFolderPath(LauncherGui.ROOT);
         });
         dataRow.add(openData);
+        JButton cleanUp = app.smallButton("Clean up…");
+        cleanUp.setToolTipText("Finds old backups, logs and leftovers. Always asks first");
+        cleanUp.addActionListener(e -> CleanUp.ask(app));
+        dataRow.add(cleanUp);
         root.add(dataRow);
 
         root.add(Box.createVerticalStrut(10));
