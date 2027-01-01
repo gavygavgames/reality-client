@@ -1,4 +1,6 @@
 # Builds the Windows installer and attaches it to a GitHub Release.
+# It does nothing when the release already has an .exe: the normal installer is made on Gavin's PC (see HANDOFF.md),
+# because only that one has the Reality Mods in it. They aren't in this repo.
 # How to use: on GitHub, create a new Release with a tag like v2.3 and press Publish.
 # This workflow then builds RealityClient-Setup-2.3.exe and adds it to that release,
 # which is what the launcher's auto-updater downloads.
@@ -14,6 +16,7 @@ permissions:
 
 jobs:
   windows-exe:
+    if: github.event_name != 'release' || (startsWith(github.event.release.tag_name, 'v') && !contains(join(github.event.release.assets.*.name, ' '), '.exe'))
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7

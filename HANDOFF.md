@@ -41,6 +41,8 @@ cd C:\Users\gavin\Documents\Projects\mc-launcher
 ```
 Output: `build\libs\mc-launcher-<VERSION>.jar` (a plain `mc-launcher.jar` in that folder is an old leftover). Copy it over the installed `app\mc-launcher.jar`; the installed name has no version. Dependency jars: `build\deps\` (via `copyLibs` task). Version string lives in `LauncherGui.java`: `static final String VERSION = "x.y"` — bump it each release (the auto-updater compares it to the GitHub tag).
 
+**2.3 (2027-01-01)** went out with Clear Vision 1.1.0 (fullbright on F9), PvP Mod 1.2.0 and the 1.1.0 Reality mods. Attach the .exe while creating the release: GitHub's own job (`release.yml`) only builds one, without the Reality Mods, when a `v...` release has no .exe. Leave every `*.bak*` and `*.old` out of the clean image. To try an installer on this PC, compile a second .iss with another `AppId` and name.
+
 ### Build a Fabric mod per MC version
 JDK: `C:/Program Files/Java/jdk-25`. Loom 1.17-SNAPSHOT, loader 0.20.1, Mojang mappings.
 fabric_api per version: `0.166.2+26.3`, `0.161.0+26.2`, `0.155.3+26.1.2`.
