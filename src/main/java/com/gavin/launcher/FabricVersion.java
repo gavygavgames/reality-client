@@ -47,6 +47,12 @@ final class FabricVersion implements Comparable<FabricVersion> {
         return true;
     }
 
+    /** Compares two versions; ones that aren't normal versions count as equal. */
+    static int compare(String a, String b) {
+        FabricVersion x = parse(a), y = parse(b);
+        return x == null || y == null ? 0 : x.compareTo(y);
+    }
+
     /** A rule is one string, or a list where any one may match. */
     static boolean matches(String version, JsonElement rule) {
         if (rule.isJsonArray()) {

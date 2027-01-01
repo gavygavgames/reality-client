@@ -91,6 +91,7 @@ public final class Config {
         public String javaPath = "";       // optional Java override for this version (empty = default/bundled)
         public String bannerPath = "";     // optional custom banner image shown on the profile card
         public String category = "Java";   // Java | Bedrock | Custom | Server | Modpack — Profiles-tab filter
+        public java.util.Set<String> lockedMods = new java.util.TreeSet<>();   // mod ids that are never updated
         public boolean pinned = false;     // shows under the "Pinned" tab
         public long lastPlayed = 0;        // epoch millis of last launch (for "Xh ago")
 
@@ -195,6 +196,7 @@ public final class Config {
         }
         for (Profile p : profiles) {
             if (p.name == null) p.name = "Profile";
+            if (p.lockedMods == null) p.lockedMods = new java.util.TreeSet<>();
             try { if (p.gameDir != null) Path.of(p.gameDir); }
             catch (java.nio.file.InvalidPathException bad) { p.gameDir = null; }   // made by 2.3 or older from a name like "PvP: 1"
             if (p.gameDir == null || p.gameDir.isBlank()) p.gameDir = freeGameDir(p.name, false);

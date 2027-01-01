@@ -200,6 +200,7 @@ final class ProfilesTab {
         final String newName = nn;
         Config.Profile dup = new Config.Profile(newName, src.version, src.loader, src.ramMb);
         dup.gameDir = app.config.freeGameDir(newName, true);
+        dup.lockedMods.addAll(src.lockedMods);
         app.config.profiles.add(dup);
         app.config.selectedProfile = newName;
         app.config.save();

@@ -220,6 +220,54 @@ public final class Mods {
         return out;
     }
 
+    /** A newer version on Modrinth for one installed jar. */
+    record Available(Path jar, String newVersion) { }
+
+    /** Which of these jars have a newer version, asked in one go. Nothing is downloaded. */
+    static List<Available> findUpdates(List<Path> jars, String mcVersion) throws Exception {
+        java.util.Map<Path, String> hashes = new java.util.LinkedHashMap<>();
+        for (Path p : jars) hashes.put(p, Launcher.sha1(p));
+        JsonObject ask = new JsonObject();
+        ask.add("hashes", GSON.toJsonTree(new HashSet<>(hashes.values())));
+        ask.addProperty("algorithm", "sha1");
+        ask.add("loaders", GSON.toJsonTree(List.of("fabric")));
+        ask.add("game_versions", GSON.toJsonTree(List.of(mcVersion)));
+        String res = Launcher.postJson(API + "/version_files/update", ask.toString());
+        JsonObject found = res == null ? new JsonObject() : GSON.fromJson(res, JsonObject.class);
+        List<Available> out = new ArrayList<>();
+        for (var e : hashes.entrySet()) {
+            if (!found.has(e.getValue())) continue;
+            JsonObject version = found.getAsJsonObject(e.getValue()), file = primaryFile(version);
+            if (file == null || file.getAsJsonObject("hashes").get("sha1").getAsString().equals(e.getValue())) continue;
+            out.add(new Available(e.getKey(), version.get("version_number").getAsString()));
+        }
+        return out;
+    }
+
+    static List<Path> enabledJars(Path modsDir) {
+        try (Stream<Path> s = Files.list(modsDir)) {
+            return s.filter(p -> p.getFileName().toString().endsWith(".jar")).sorted().toList();
+        } catch (Exception e) { return List.of(); }
+    }
+
+    /** Names of the enabled mods that stop working without this one. */
+    static List<String> neededBy(Path jar, Path modsDir) {
+        JsonObject m = readModJson(jar);
+        if (m == null || !m.has("id")) return List.of();
+        Set<String> ids = idsOf(m);
+        List<Path> others = enabledJars(modsDir).stream().filter(p -> !p.equals(jar)).toList();
+        for (Path p : others) {      // another copy still provides it
+            JsonObject o = readModJson(p);
+            if (o != null && o.has("id")) ids.removeAll(idsOf(o));
+        }
+        List<String> out = new ArrayList<>();
+        for (Path p : others) {
+            JsonObject o = readModJson(p);
+            if (o != null && ids.stream().anyMatch(rules(o, "depends")::has)) out.add(modName(p));
+        }
+        return out;
+    }
+
     /** Asks Modrinth about this exact file and downloads the newer version, if there is one, next to it. */
     private static void findUpdate(Plan p, Path modsDir, String mcVersion, Set<Path> targets) throws Exception {
         String hash = Launcher.sha1(p.jar);
