@@ -90,6 +90,9 @@ final class ContentTab {
         JButton groups = app.smallButton("Groups");
         groups.setToolTipText("Turn a whole group of mods on or off, like PvP or Building");
         groups.addActionListener(e -> app.modGroups.show());
+        JButton schematics = app.smallButton("Schematics");
+        schematics.setToolTipText("Opens this profile's schematics folder, for Litematica");
+        schematics.addActionListener(e -> app.openSub("schematics"));
         JButton more = app.smallButton("More");
         more.addActionListener(e -> {
             JPopupMenu menu = new JPopupMenu();
@@ -111,7 +114,7 @@ final class ContentTab {
             default -> ModrinthBrowser.Type.MOD;
         }));
         optimize.addActionListener(e -> app.profileWizard.optimizeCurrentProfile());
-        row2.add(realityBtn); row2.add(add); row2.add(browse); row2.add(optimize); row2.add(updateAllBtn); row2.add(groups); row2.add(more);
+        row2.add(realityBtn); row2.add(add); row2.add(browse); row2.add(optimize); row2.add(updateAllBtn); row2.add(groups); row2.add(schematics); row2.add(more);
 
         JPanel north = new JPanel();
         north.setOpaque(false);
