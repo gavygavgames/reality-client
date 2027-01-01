@@ -209,7 +209,9 @@ public final class Mods {
                 catch (Exception ex) { p.next = null; p.result = new UpdateResult(UpdateState.FAILED, ex.getMessage()); }
             }
             holdBackClashes(folder, mcVersion);
-            swapJars(folder.stream().filter(p -> p.next != null).toList());
+            List<Plan> updates = folder.stream().filter(p -> p.next != null).toList();
+            swapJars(updates);
+            keepForUndo(updates, modsDir);
         } finally {
             for (Plan p : folder) if (p.fresh != null) Files.deleteIfExists(p.fresh);
         }
@@ -305,7 +307,50 @@ public final class Mods {
             }
             throw new java.io.IOException("a mod file is in use. Close Minecraft and try again");
         }
-        for (Plan p : updates) Files.deleteIfExists(aside(p));
+    }
+
+    private static Path lastUpdate(Path modsDir) { return modsDir.resolveSibling(".last-mod-update"); }
+
+    /** Keeps the replaced jars of the newest update next to the mods folder, with a list of what replaced what. */
+    private static void keepForUndo(List<Plan> updates, Path modsDir) throws java.io.IOException {
+        if (updates.isEmpty()) return;
+        Path keep = lastUpdate(modsDir);
+        LauncherGui.deleteRecursively(keep);
+        Files.createDirectories(keep);
+        List<String> list = new ArrayList<>();
+        for (Plan p : updates) {
+            Files.move(aside(p), keep.resolve(p.jar.getFileName().toString()));
+            list.add(p.jar.getFileName() + "\t" + p.dest.getFileName());
+        }
+        Files.write(keep.resolve("list.txt"), list);
+    }
+
+    /** How many mods the last update changed, or 0 if there is nothing to undo. */
+    static int undoableUpdates(Path modsDir) {
+        try { return Files.readAllLines(lastUpdate(modsDir).resolve("list.txt")).size(); } catch (Exception none) { return 0; }
+    }
+
+    /** Puts the jars from before the last update back. Mods that were removed since then stay removed. */
+    static int undoLastUpdate(Path modsDir) throws java.io.IOException {
+        Path keep = lastUpdate(modsDir);
+        int n = 0;
+        List<String> left = new ArrayList<>(Files.readAllLines(keep.resolve("list.txt")));
+        for (String line : List.copyOf(left)) {
+            String[] names = line.split("\t");
+            Path old = keep.resolve(names[0]), now = modsDir.resolve(names[1]), off = modsDir.resolve(names[1] + ".disabled");
+            boolean disabledSince = !Files.exists(now) && Files.exists(off);
+            Path current = disabledSince ? off : now;
+            if (Files.exists(old) && Files.exists(current)) {
+                try { Files.delete(current); }
+                catch (java.io.IOException inUse) { throw new java.io.IOException("a mod file is in use. Close Minecraft and try again"); }
+                Files.move(old, modsDir.resolve(disabledSince ? names[0] + ".disabled" : names[0]));
+                n++;
+            }
+            left.remove(line);
+            Files.write(keep.resolve("list.txt"), left);
+        }
+        LauncherGui.deleteRecursively(keep);
+        return n;
     }
 
     private static Path aside(Plan p) { return p.jar.resolveSibling(p.jar.getFileName() + ".old"); }

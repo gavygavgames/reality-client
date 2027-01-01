@@ -47,6 +47,11 @@ final class SharedFolders {
         }
     }
 
+    /** Removes a profile's links to the shared folders (never the shared files), before the profile folder is moved away. */
+    static synchronized void unlinkProfile(Path gameDir) throws IOException {
+        for (String name : NAMES) if (isLink(gameDir.resolve(name))) removeLink(gameDir.resolve(name));
+    }
+
     /** Links every profile (runs once at startup, in the background). */
     static void linkAll(Config config) {
         fixNestedRun();

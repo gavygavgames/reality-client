@@ -34,6 +34,7 @@ public final class Config {
     public String theme = "default";       // "default" or "pixel" (Pixel-Art font theme)
     public String menuBackground = "";     // optional image painted behind the Home / main-menu screen
     public boolean minimizeOnPlay = false; // minimize the launcher window when a game starts
+    public boolean backupWorlds = true;    // zip worlds after playing (last 3 of each)
     public boolean askAccountOnPlay = true; // ask which Microsoft account to play as each time
 
     // ---- Reality SMP branding (editable in Settings) ----

@@ -122,6 +122,10 @@ final class GameRunner {
                 }
                 SharedFolders.linkProfile(p);   // packs/shaders/schematics/screenshots shared by all profiles
                 Path gameDir = LauncherGui.ROOT.resolve(p.gameDir);
+                if (app.config.backupWorlds) {
+                    SwingUtilities.invokeLater(() -> { app.progress.setIndeterminate(true); app.progress.setString("Checking world backups…"); });
+                    WorldBackups.backupChanged(gameDir, true);
+                }
                 final Auth.Session fs = session;
                 SwingUtilities.invokeLater(() -> {
                     app.progress.setIndeterminate(true);
@@ -132,6 +136,9 @@ final class GameRunner {
                 long startedAt = System.currentTimeMillis();
                 Launcher.CHECKED.save();
                 int code = Launcher.launch(v, p.version, fs.name, gameDir, p.ramMb, fabric, fs, p.name); // blocks until it closes
+                if (app.config.backupWorlds) new Thread(() -> {
+                    try { WorldBackups.backupChanged(gameDir, true); } catch (InterruptedException ignored) { }
+                }, "world-backup").start();
                 if (code != 0 && !stopping.contains(p.name)) Launcher.CHECKED.forget();   // check every file again next time
                 if (!checkCrash(gameDir, startedAt) && code != 0 && !stopping.contains(p.name)) {
                     SwingUtilities.invokeLater(() -> {

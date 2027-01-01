@@ -84,10 +84,13 @@ final class ProfilesTab {
         JButton dup = app.smallButton("Duplicate");
         JButton del = app.smallButton("Delete");
         JButton use = app.smallButton("Set active");
+        JButton undo = app.smallButton("Undo changes");
+        undo.setToolTipText("Go back to how the active profile's mods and settings were");
+        undo.addActionListener(e -> undoDialog(app.config.selected()));
         JButton folder = app.smallButton("Open folder");
         folder.setToolTipText("Opens a folder with ALL your profiles in it (Dawn ones too)");
         folder.addActionListener(e -> openAllProfilesFolder());
-        buttons.add(edit); buttons.add(dup); buttons.add(del); buttons.add(use); buttons.add(folder);
+        buttons.add(edit); buttons.add(dup); buttons.add(del); buttons.add(use); buttons.add(undo); buttons.add(folder);
         root.add(buttons, BorderLayout.SOUTH);
 
         dup.addActionListener(e -> {
@@ -103,7 +106,12 @@ final class ProfilesTab {
             if (app.config.profiles.size() == 1) { app.info("You need at least one profile."); return; }
             Config.Profile p = app.config.profiles.get(app.selProfile);
             if (app.profilesRunning.contains(p.name)) { app.info("Close Minecraft (" + p.name + ") first."); return; }
-            if (app.confirm("Delete profile \"" + p.name + "\"? (its worlds/mods folder stays on disk)")) {
+            Object choice = deleteChoice(p);
+            if (choice != null) {
+                if (choice.equals(REMOVE_FILES)) {
+                    try { removeFiles(p); }
+                    catch (Exception ex) { app.info("The profile was kept: " + ex.getMessage() + "."); return; }
+                }
                 app.config.profiles.remove(app.selProfile);
                 if (app.config.selectedProfile.equals(p.name)) app.config.selectedProfile = app.config.profiles.get(0).name;
                 app.selProfile = 0;
@@ -113,6 +121,67 @@ final class ProfilesTab {
         });
         use.addActionListener(e -> setActiveProfile(app.selProfile));
         return root;
+    }
+
+    private static final String KEEP_FILES = "Keep its files", REMOVE_FILES = "Move files to Recycle Bin";
+
+    /** What to do with a deleted profile's files, or null for cancel. Folders of other launchers are never touched. */
+    private Object deleteChoice(Config.Profile p) {
+        boolean ours = ownsItsFolder(p);
+        Object[] options = ours ? new Object[]{KEEP_FILES, REMOVE_FILES, "Cancel"} : new Object[]{KEEP_FILES, "Cancel"};
+        JOptionPane pane = new JOptionPane("Delete profile \"" + p.name + "\"?\n\n" + (ours
+                ? "Its files are its worlds, mods and settings. Shared packs and screenshots always stay."
+                : "Its folder is used by another launcher or profile too, so the files stay."),
+                JOptionPane.QUESTION_MESSAGE, JOptionPane.DEFAULT_OPTION, null, options, "Cancel");
+        app.showTop(pane, "Delete profile");
+        return KEEP_FILES.equals(pane.getValue()) || REMOVE_FILES.equals(pane.getValue()) ? pane.getValue() : null;
+    }
+
+    boolean ownsItsFolder(Config.Profile p) {
+        Path dir = folderOf(p);
+        return dir.startsWith(LauncherGui.ROOT.resolve("profiles").toAbsolutePath().normalize()) && !SharedFolders.isLink(dir)
+                && app.config.profiles.stream().noneMatch(o -> o != p && folderOf(o).equals(dir));
+    }
+
+    private static Path folderOf(Config.Profile p) { return LauncherGui.ROOT.resolve(p.gameDir).toAbsolutePath().normalize(); }
+
+    void removeFiles(Config.Profile p) throws java.io.IOException {
+        SharedFolders.unlinkProfile(folderOf(p));
+        try { Trash.move(folderOf(p)); }
+        catch (java.io.IOException ex) { SharedFolders.linkProfile(p); throw ex; }
+    }
+
+    /** Lists the save points of a profile's mods and settings, to go back to one or make a new one. */
+    void undoDialog(Config.Profile p) {
+        Path dir = LauncherGui.ROOT.resolve(p.gameDir);
+        List<ProfileSnapshots.Snapshot> all = ProfileSnapshots.list(dir);
+        java.text.SimpleDateFormat when = new java.text.SimpleDateFormat("MMM d, h:mm a");
+        JList<String> list = new JList<>(all.stream().map(s -> when.format(new java.util.Date(s.time())) + "   " + s.label()).toArray(String[]::new));
+        list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        if (!all.isEmpty()) list.setSelectedIndex(0);
+        JPanel form = new JPanel(new BorderLayout(0, 8));
+        form.add(new JLabel("<html>Go back to how the mods and settings of <b>" + ModrinthBrowser.htmlEsc(p.name)
+                + "</b> were.<br>Worlds are not changed.</html>"), BorderLayout.NORTH);
+        JScrollPane sc = new JScrollPane(all.isEmpty() ? new JLabel("  No save points yet. One is made before every big change.") : list);
+        sc.setPreferredSize(new Dimension(460, 180));
+        form.add(sc, BorderLayout.CENTER);
+        Object[] options = all.isEmpty() ? new Object[]{"Make a save point", "Close"} : new Object[]{"Go back", "Make a save point", "Close"};
+        JOptionPane pane = new JOptionPane(form, JOptionPane.PLAIN_MESSAGE, JOptionPane.DEFAULT_OPTION, null, options, "Close");
+        app.showTop(pane, "Undo changes");
+        boolean back = "Go back".equals(pane.getValue());
+        if (!back && !"Make a save point".equals(pane.getValue())) return;
+        if (back && app.profilesRunning.contains(p.name)) { app.info("Close Minecraft (" + p.name + ") first."); return; }
+        if (back && list.getSelectedIndex() < 0) { app.info("Pick a save point first."); return; }
+        ProfileSnapshots.Snapshot to = back ? all.get(list.getSelectedIndex()) : null;
+        new Thread(() -> {
+            String msg;
+            try {
+                if (back) { ProfileSnapshots.restore(dir, to); msg = p.name + " is back to \"" + to.label() + "\"."; }
+                else { ProfileSnapshots.take(dir, "Saved by you"); msg = "Save point made for " + p.name + "."; }
+            } catch (Exception ex) { msg = "That didn't work: " + ex.getMessage() + "."; }
+            String done = msg;
+            SwingUtilities.invokeLater(() -> { refreshProfiles(); app.info(done); });
+        }, "undo-profile").start();
     }
 
     void setActiveProfile(int i) {
@@ -142,7 +211,7 @@ final class ProfilesTab {
             // Copy everything that makes a profile feel the same — server list (servers.dat),
             // options/keybinds, mods, config and packs — but skip the big worlds folder and
             // regenerable caches/logs so duplicating stays fast.
-            java.util.Set<String> skip = java.util.Set.of("saves", "logs", "logs.old", "crash-reports", ".fabric", "downloads");
+            java.util.Set<String> skip = java.util.Set.of("saves", "logs", "logs.old", "crash-reports", ".fabric", "downloads", ".last-mod-update");
             try {
                 Files.createDirectories(to);
                 if (Files.isDirectory(from)) {

@@ -178,6 +178,13 @@ final class SettingsTab {
         minRow.add(minCb);
         root.add(minRow);
 
+        JPanel backupRow = app.row();
+        JCheckBox backupCb = new JCheckBox("Back up worlds after playing (keeps the last " + WorldBackups.KEEP + " of each)", app.config.backupWorlds);
+        backupCb.setOpaque(false); backupCb.setForeground(TEXT);
+        backupCb.addActionListener(e -> { app.config.backupWorlds = backupCb.isSelected(); app.config.save(); });
+        backupRow.add(backupCb);
+        root.add(backupRow);
+
         JPanel dataRow = app.row();
         dataRow.add(app.muted("Data folder"));
         JButton openData = app.smallButton("Open run folder");
