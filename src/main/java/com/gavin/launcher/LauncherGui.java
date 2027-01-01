@@ -36,6 +36,7 @@ public final class LauncherGui {
     final ProfilesTab profilesTab = new ProfilesTab(this);
     final ProfileWizard profileWizard = new ProfileWizard(this);
     final ContentTab contentTab = new ContentTab(this);
+    final ModGroups modGroups = new ModGroups(this);
     final ModrinthBrowser modrinthBrowser = new ModrinthBrowser(this);
     final ServersTab serversTab = new ServersTab(this);
     final WorldsTab worldsTab = new WorldsTab(this);
@@ -200,6 +201,7 @@ public final class LauncherGui {
         }, "share-folders").start();
         new Thread(() -> Fabric.saveMissingProfiles(config), "save-fabric").start();
         if (config.backupWorlds) backupAllWorlds();
+        new Thread(() -> RealityModUpdates.refresh(ProfileWizard.REALITY_MODS_DIR), "reality-mod-updates").start();
     }
 
     /** On startup, check GitHub Releases; if a newer build exists, reveal the Update button. */
@@ -738,6 +740,17 @@ public final class LauncherGui {
         cardP.setAlignmentX(Component.LEFT_ALIGNMENT);
         return cardP;
     }
+
+    /** The most memory a game or server may get: what this computer has, minus 2 GB for everything else. */
+    static final int MAX_RAM_GB = maxRamGb();
+    private static int maxRamGb() {
+        try {
+            long bytes = ((com.sun.management.OperatingSystemMXBean) java.lang.management.ManagementFactory.getOperatingSystemMXBean()).getTotalMemorySize();
+            return (int) Math.max(2, Math.min(32, Math.round(bytes / (double) (1L << 30)) - 2));
+        } catch (Throwable unknown) { return 16; }
+    }
+
+    static JSlider ramSlider(int gb) { return new JSlider(1, MAX_RAM_GB, Math.max(1, Math.min(MAX_RAM_GB, gb))); }
 
     static long modMs(Path p) {
         try { return Files.getLastModifiedTime(p).toMillis(); } catch (Exception e) { return 0; }

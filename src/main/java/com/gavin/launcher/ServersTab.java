@@ -345,8 +345,8 @@ final class ServersTab {
         verF.setEnabled(false);   // Reality Client only hosts 26.3 servers
         JComboBox<String> loadF = new JComboBox<>(new String[]{"fabric", "vanilla"});
         int startGb = isNew ? 4 : Math.max(1, existing.ramMb / 1024);
-        JSlider ramF = new JSlider(1, 16, startGb);
-        JLabel ramL = app.muted(startGb + " GB");
+        JSlider ramF = LauncherGui.ramSlider(startGb);
+        JLabel ramL = app.muted(ramF.getValue() + " GB");
         ramF.addChangeListener(e -> ramL.setText(ramF.getValue() + " GB"));
         JTextField portF = new JTextField(isNew ? "25565" : String.valueOf(existing.port), 6);
         JTextField ipF = new JTextField(isNew ? "" : existing.bindIp, 14);

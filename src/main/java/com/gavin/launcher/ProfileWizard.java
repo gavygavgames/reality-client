@@ -175,7 +175,7 @@ final class ProfileWizard {
         versionBox.setEditable(true);
         String verDefault = app.versionsUi.fillVersionBox(versionBox);
         versionBox.setSelectedItem(app.onlineCache.isEmpty() ? "26.2" : verDefault);
-        JSlider ram = new JSlider(1, 16, Math.max(1, app.config.defaultRamMb / 1024));
+        JSlider ram = LauncherGui.ramSlider(app.config.defaultRamMb / 1024);
         ram.setMajorTickSpacing(1); ram.setPaintTicks(true); ram.setSnapToTicks(true);
         JLabel ramLabel = new JLabel(ram.getValue() + " GB");
         ram.addChangeListener(e -> ramLabel.setText(ram.getValue() + " GB"));
@@ -311,7 +311,7 @@ final class ProfileWizard {
                    ? "Java" : existing.category));
         JCheckBox pinBox = new JCheckBox("Pin to top (Pinned tab)", !isNew && existing.pinned);
 
-        JSlider ram = new JSlider(1, 16, isNew ? Math.max(1, app.config.defaultRamMb / 1024) : Math.max(1, existing.ramMb / 1024));
+        JSlider ram = LauncherGui.ramSlider((isNew ? app.config.defaultRamMb : existing.ramMb) / 1024);
         ram.setMajorTickSpacing(1);
         ram.setPaintTicks(true);
         ram.setSnapToTicks(true);
@@ -334,8 +334,15 @@ final class ProfileWizard {
         ramRow.add(ramLabel, BorderLayout.EAST);
         form.add(ramRow);
 
-        // Per-version Java override (old MC versions need older Java; blank = bundled/default)
-        form.add(new JLabel("Java for this version (blank = default; set for old versions)"));
+        // second column: the things most people never change
+        JPanel left = form;
+        form = new JPanel(new GridLayout(0, 1, 0, 6));
+        form.add(new JLabel("Card colour"));
+        JComboBox<String> colorBox = new JComboBox<>(ProfilesTab.COLORS.keySet().toArray(String[]::new));
+        colorBox.setSelectedItem(ProfilesTab.colorName(isNew ? "" : existing.color));
+        form.add(colorBox);
+
+        form.add(new JLabel("Java (blank = the right one is picked for you)"));
         JTextField javaField = new JTextField(isNew || existing.javaPath == null ? "" : existing.javaPath, 16);
         JPanel javaRow = new JPanel(new BorderLayout(8, 0));
         javaRow.add(javaField, BorderLayout.CENTER);
@@ -346,6 +353,10 @@ final class ProfileWizard {
         });
         javaRow.add(javaBrowse, BorderLayout.EAST);
         form.add(javaRow);
+
+        form.add(new JLabel("Extra Java options (blank = none)"));
+        JTextField argsField = new JTextField(isNew ? "" : existing.javaArgs, 16);
+        form.add(argsField);
 
         // Custom banner image for the profile card
         form.add(new JLabel("Banner image (optional — shown on the profile card)"));
@@ -360,7 +371,12 @@ final class ProfileWizard {
         bannerRow.add(bannerBrowse, BorderLayout.EAST);
         form.add(bannerRow);
 
-        int res = JOptionPane.showConfirmDialog(app.frame, form,
+        JPanel columns = new JPanel(new FlowLayout(FlowLayout.LEFT, 18, 0));
+        JPanel right = new JPanel(new BorderLayout());
+        right.add(form, BorderLayout.NORTH);
+        right.setPreferredSize(new Dimension(Math.max(340, form.getPreferredSize().width), left.getPreferredSize().height));
+        columns.add(left); columns.add(right);
+        int res = JOptionPane.showConfirmDialog(app.frame, columns,
                 isNew ? "New profile" : "Edit profile", JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
         if (res != JOptionPane.OK_OPTION) return false;
 
@@ -382,6 +398,8 @@ final class ProfileWizard {
         if (isNew) {
             Config.Profile p = new Config.Profile(name, version, loader, ramMb);
             p.javaPath = javaPath;
+            p.javaArgs = argsField.getText().trim();
+            p.color = ProfilesTab.COLORS.get(String.valueOf(colorBox.getSelectedItem()));
             p.bannerPath = bannerPath;
             p.category = String.valueOf(catBox.getSelectedItem());
             p.pinned = pinBox.isSelected();
@@ -400,6 +418,8 @@ final class ProfileWizard {
             existing.loader = loader;
             existing.ramMb = ramMb;
             existing.javaPath = javaPath;
+            existing.javaArgs = argsField.getText().trim();
+            existing.color = ProfilesTab.COLORS.get(String.valueOf(colorBox.getSelectedItem()));
             existing.bannerPath = bannerPath;
             existing.category = String.valueOf(catBox.getSelectedItem());
             existing.pinned = pinBox.isSelected();

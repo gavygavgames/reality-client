@@ -96,10 +96,10 @@ final class SettingsTab {
         JPanel ramRow = app.row();
         ramRow.add(app.muted("Default RAM (new profiles)"));
         int gb = Math.max(1, app.config.defaultRamMb / 1024);
-        JSlider ramSl = new JSlider(1, 16, gb);
+        JSlider ramSl = LauncherGui.ramSlider(gb);
         ramSl.setOpaque(false);
         ramSl.setPreferredSize(new Dimension(180, 28));
-        JLabel ramLbl = app.muted(gb + " GB");
+        JLabel ramLbl = app.muted(ramSl.getValue() + " GB");
         ramSl.addChangeListener(e -> {
             ramLbl.setText(ramSl.getValue() + " GB");
             if (!ramSl.getValueIsAdjusting()) { app.config.defaultRamMb = ramSl.getValue() * 1024; app.config.save(); }

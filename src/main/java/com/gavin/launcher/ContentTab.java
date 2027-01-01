@@ -30,6 +30,11 @@ final class ContentTab {
     JTextField contentSearch; String contentFilter = "";
     String contentCat = "All";                 // All | Mods | Resource Packs | Shaders | Disabled
     final List<JButton> contentCatTabs = new ArrayList<>();
+    private final java.util.Set<Path> selected = new java.util.HashSet<>();
+    private List<CItem> shownItems = List.of();
+    private String sort = "Name";
+    private JPanel selectBar;
+    private JLabel selectLabel;
     int modsScanGen = 0;                        // guards against stale async mod scans
     /** Cache of downloaded+decoded catalog mod icons, keyed by url@size, so re-renders don't refetch. */
     final java.util.Map<String, ImageIcon> modIconCache = new java.util.concurrent.ConcurrentHashMap<>();
@@ -68,7 +73,11 @@ final class ContentTab {
             public void changedUpdate(javax.swing.event.DocumentEvent e) { }
         });
         JPanel searchWrap = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
-        searchWrap.setOpaque(false); searchWrap.add(contentSearch);
+        JComboBox<String> sortBox = new JComboBox<>(new String[]{"Name", "Newest", "Type", "On first"});
+        sortBox.addActionListener(e -> { sort = String.valueOf(sortBox.getSelectedItem()); refreshMods(); });
+        searchWrap.setOpaque(false);
+        searchWrap.add(app.muted("Sort by  ")); searchWrap.add(sortBox); searchWrap.add(Box.createHorizontalStrut(10));
+        searchWrap.add(contentSearch);
         row1.add(searchWrap, BorderLayout.EAST);
 
         // --- row 2: action buttons (right-aligned) ---
@@ -78,12 +87,17 @@ final class ContentTab {
         realityBtn.setFont(font(UI_FAMILY, Font.BOLD, 13));
         updateAllBtn = app.smallButton("Updates");
         updateAllBtn.setToolTipText("Shows which mods have a newer version");
-        JButton doubles = app.smallButton("Duplicates");
-        doubles.setToolTipText("Finds mods, packs and schematics you have twice");
-        doubles.addActionListener(e -> findDoubles());
-        JButton undoUpdate = app.smallButton("Undo update");
-        undoUpdate.setToolTipText("Puts back the mods the last update replaced");
-        undoUpdate.addActionListener(e -> undoUpdate());
+        JButton groups = app.smallButton("Groups");
+        groups.setToolTipText("Turn a whole group of mods on or off, like PvP or Building");
+        groups.addActionListener(e -> app.modGroups.show());
+        JButton more = app.smallButton("More");
+        more.addActionListener(e -> {
+            JPopupMenu menu = new JPopupMenu();
+            menu.add("Undo last update").addActionListener(x -> undoUpdate());
+            menu.add("Find duplicates").addActionListener(x -> findDoubles());
+            menu.add("Open folder").addActionListener(x -> openFolderForTab());
+            menu.show(more, 0, more.getHeight() + 2);
+        });
         JButton add = app.smallButton("Add");
         JButton browse = app.smallButton("Browse");
         JButton optimize = app.smallButton("Optimize");
@@ -91,12 +105,13 @@ final class ContentTab {
         realityBtn.addActionListener(e -> app.profileWizard.addRealityModsToCurrent());
         updateAllBtn.addActionListener(e -> updateAllMods());
         add.addActionListener(e -> addForCategory());
-        browse.addActionListener(e -> app.modrinthBrowser.browseModrinth());
+        browse.addActionListener(e -> app.modrinthBrowser.browse(switch (contentCat) {
+            case "Resource Packs" -> ModrinthBrowser.Type.RESOURCEPACK;
+            case "Shaders" -> ModrinthBrowser.Type.SHADER;
+            default -> ModrinthBrowser.Type.MOD;
+        }));
         optimize.addActionListener(e -> app.profileWizard.optimizeCurrentProfile());
-        JButton folders = app.smallButton("Open folder");
-        folders.setToolTipText("Opens File Explorer at the folder for the tab you're on");
-        folders.addActionListener(e -> openFolderForTab());
-        row2.add(realityBtn); row2.add(add); row2.add(browse); row2.add(optimize); row2.add(updateAllBtn); row2.add(undoUpdate); row2.add(doubles); row2.add(folders);
+        row2.add(realityBtn); row2.add(add); row2.add(browse); row2.add(optimize); row2.add(updateAllBtn); row2.add(groups); row2.add(more);
 
         JPanel north = new JPanel();
         north.setOpaque(false);
@@ -111,6 +126,7 @@ final class ContentTab {
         north.add(row2);
         north.add(Box.createVerticalStrut(6));
         north.add(buildCatBar());
+        north.add(buildSelectBar());
         root.add(north, BorderLayout.NORTH);
 
         contentListHost = new JPanel();
@@ -158,6 +174,75 @@ final class ContentTab {
         }
         styleCatBar();
         return bar;
+    }
+
+    /** Shown while mods or packs are ticked: does one thing to all of them. */
+    private JComponent buildSelectBar() {
+        selectBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 6));
+        selectBar.setOpaque(false);
+        selectBar.setAlignmentX(Component.LEFT_ALIGNMENT);
+        selectBar.setMaximumSize(new Dimension(Integer.MAX_VALUE, 52));
+        selectLabel = new JLabel();
+        selectLabel.setForeground(TEXT);
+        JButton all = app.smallButton("Select all"), on = app.smallButton("Turn on"), off = app.smallButton("Turn off"),
+                remove = app.smallButton("Remove"), clear = app.smallButton("Clear");
+        all.addActionListener(e -> { for (CItem it : shownItems) selected.add(it.file); refreshMods(); });
+        on.addActionListener(e -> setEnabled(selectedItems(), true));
+        off.addActionListener(e -> setEnabled(selectedItems(), false));
+        remove.addActionListener(e -> removeSelected());
+        clear.addActionListener(e -> { selected.clear(); refreshMods(); });
+        selectBar.add(selectLabel);
+        for (JButton b : new JButton[]{all, on, off, remove, clear}) selectBar.add(b);
+        updateSelectBar();
+        return selectBar;
+    }
+
+    private void updateSelectBar() {
+        int n = selectedItems().size();
+        selectLabel.setText(n + " selected  ");
+        selectBar.setVisible(n > 0);
+    }
+
+    private List<CItem> selectedItems() { return shownItems.stream().filter(it -> selected.contains(it.file)).toList(); }
+
+    /** Turns these mods and packs on or off together. */
+    void setEnabled(List<CItem> items, boolean on) {
+        List<CItem> change = items.stream().filter(it -> it.enabled != on).toList();
+        List<Path> mods = change.stream().filter(it -> it.kind == Kind.MOD).map(it -> it.file).toList();
+        if (!mods.isEmpty() && gameOpen(app.config.selected())) { refreshMods(); return; }
+        if (!on && !okWithout(mods, "Turn them off")) { refreshMods(); return; }
+        List<String> failed = new ArrayList<>();
+        for (CItem it : change) {
+            String n = it.file.getFileName().toString();
+            try { Files.move(it.file, it.file.resolveSibling(on ? n.replaceAll("\\.disabled$", "") : n + ".disabled")); }
+            catch (Exception ex) { failed.add(it.name); }
+        }
+        selected.clear();
+        refreshMods();
+        if (!failed.isEmpty()) app.info("Couldn't change:\n\n• " + String.join("\n• ", failed));
+    }
+
+    private void removeSelected() {
+        List<CItem> items = selectedItems();
+        List<Path> mods = items.stream().filter(it -> it.kind == Kind.MOD).map(it -> it.file).toList();
+        if (!mods.isEmpty() && gameOpen(app.config.selected())) return;
+        if (!okWithout(mods, "Remove them")) return;
+        boolean shared = items.stream().anyMatch(it -> it.kind != Kind.MOD && SharedFolders.isLink(it.file.getParent()));
+        if (!app.confirm("Remove these " + items.size() + "?\nThey go to the Recycle Bin."
+                + (shared ? "\n\nPacks and shaders are shared, so they disappear from all your profiles." : ""))) return;
+        app.info(Doubles.moveToBin(items.stream().map(it -> it.file).toList(), "Removed "));
+        selected.clear();
+        refreshMods();
+    }
+
+    private static java.util.Comparator<CItem> order(String sort) {
+        java.util.Comparator<CItem> name = (a, b) -> a.name.compareToIgnoreCase(b.name);
+        return switch (sort) {
+            case "Newest" -> java.util.Comparator.comparingLong((CItem it) -> LauncherGui.modMs(it.file)).reversed().thenComparing(name);
+            case "Type" -> java.util.Comparator.comparing((CItem it) -> it.kind).thenComparing(name);
+            case "On first" -> java.util.Comparator.comparing((CItem it) -> !it.enabled).thenComparing(name);
+            default -> name;
+        };
     }
 
     void styleCatBar() {
@@ -254,6 +339,7 @@ final class ContentTab {
         final String cat = contentCat;
         final String filter = contentFilter == null ? "" : contentFilter.trim().toLowerCase();
         final Path base = app.gameDir();
+        final String order = sort;
         contentListHost.removeAll();
         JLabel loading = app.muted("  Loading content…");
         loading.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -278,13 +364,17 @@ final class ContentTab {
                 if (!filter.isEmpty() && !it.name.toLowerCase().contains(filter)) continue;
                 shown.add(it);
             }
+            shown.sort(order(order));
             final List<CItem> fshown = shown;
             SwingUtilities.invokeLater(() -> {
                 if (gen != modsScanGen || contentListHost == null) return;   // a newer refresh superseded this
                 contentListHost.removeAll();
+                shownItems = fshown;
+                selected.retainAll(fshown.stream().map(it -> it.file).toList());
+                updateSelectBar();
                 if (fshown.isEmpty()) {
                     JLabel empty = app.muted(filter.isEmpty()
-                            ? "Nothing here yet — use “Add” or “Browse Modrinth”, or drag files onto this list."
+                            ? "Nothing here yet — use “Add” or “Browse”, or drag files onto this list."
                             : "Nothing matches “" + contentFilter + "”.");
                     empty.setAlignmentX(Component.LEFT_ALIGNMENT);
                     empty.setBorder(new EmptyBorder(14, 4, 0, 0));
@@ -315,7 +405,15 @@ final class ContentTab {
                         it.name.isBlank() ? "?" : it.name.substring(0, 1).toUpperCase(), 36,
                         disabled ? new Color(0x55585F) : kindColor(it.kind))));
         tile.setPreferredSize(new Dimension(40, 40));
-        cardP.add(tile, BorderLayout.WEST);
+        JCheckBox pick = new JCheckBox("", selected.contains(it.file));
+        pick.setOpaque(false);
+        pick.setToolTipText("Tick several to change them together");
+        pick.addActionListener(e -> { if (pick.isSelected()) selected.add(it.file); else selected.remove(it.file); updateSelectBar(); });
+        JPanel west = new JPanel(new BorderLayout(8, 0));
+        west.setOpaque(false);
+        west.add(pick, BorderLayout.WEST);
+        west.add(tile, BorderLayout.CENTER);
+        cardP.add(west, BorderLayout.WEST);
 
         JPanel txt = new JPanel();
         txt.setOpaque(false);
@@ -362,7 +460,7 @@ final class ContentTab {
         });
         east.add(gear);
         east.add(new ToggleSwitch(it.enabled, () -> {
-            if (okWithout(it, "Turn it off")) toggleContent(it.file); else refreshMods();
+            if (!it.enabled || it.kind != Kind.MOD || okWithout(List.of(it.file), "Turn it off")) toggleContent(it.file); else refreshMods();
         }));
         JButton rem = new JButton(new GlyphIcon("close", 13));
         rem.setToolTipText("Remove");
@@ -393,7 +491,7 @@ final class ContentTab {
     }
 
     void removeContent(CItem it) {
-        if (!okWithout(it, "Remove it")) return;
+        if (it.kind == Kind.MOD && it.enabled && !okWithout(List.of(it.file), "Remove it")) return;
         if (!app.confirm("Remove \"" + it.name + "\"?\nIt goes to the Recycle Bin."
                 + (it.kind == Kind.MOD || !SharedFolders.isLink(it.file.getParent()) ? ""
                    : "\n\nIt is shared by all your profiles, so it disappears from every one of them."))) return;
@@ -406,7 +504,7 @@ final class ContentTab {
     /** Swapping a jar while its game runs crashes that game. */
     private boolean gameOpen(Config.Profile p) {
         if (!app.profilesRunning.contains(p.name)) return false;
-        app.info("Close Minecraft (" + p.name + ") before updating its mods.");
+        app.info("Close Minecraft (" + p.name + ") before changing its mods.");
         return true;
     }
 
@@ -415,6 +513,7 @@ final class ContentTab {
         Config.Profile p = app.config.selected();
         if (gameOpen(p)) return;
         if (p.lockedMods.contains(it.id)) { app.info("\"" + it.name + "\" is locked. Click its lock first to update it."); return; }
+        if (ProfileWizard.isRealityMod(it.id)) { updateRealityMod(it, p); return; }
         if (JOptionPane.showConfirmDialog(app.frame, UPDATE_CONFIRM, "Update mod",
                 JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE) != JOptionPane.YES_OPTION) return;
         Path dir = modsDir();
@@ -437,6 +536,20 @@ final class ContentTab {
                 SwingUtilities.invokeLater(() -> app.info("Couldn't update " + it.name + ": " + ex.getMessage()));
             }
         }, "update-one").start();
+    }
+
+    private void updateRealityMod(CItem it, Config.Profile p) {
+        Path newer = RealityModUpdates.newerCopy(it.file, p.version);
+        if (newer == null) { app.info("\"" + it.name + "\" is already up to date."); return; }
+        if (!app.confirm("Update " + it.name + " from " + it.version + " to " + Mods.modVersion(newer) + "?")) return;
+        new Thread(() -> {
+            savePoint("Before updating " + it.name);
+            boolean ok = RealityModUpdates.install(List.of(it.file), p.version).isEmpty();
+            SwingUtilities.invokeLater(() -> {
+                refreshMods();
+                if (!ok) app.info("Couldn't update " + it.name + ". Close Minecraft and try again.");
+            });
+        }, "update-reality").start();
     }
 
     /** Remembers the active profile's mods and settings before a big change. */
@@ -474,6 +587,11 @@ final class ContentTab {
             String problem = null;
             try { for (Mods.Available a : Mods.findUpdates(mods.stream().map(it -> it.file).toList(), p.version)) found.put(a.jar(), a.newVersion()); }
             catch (Exception ex) { problem = GameRunner.reason(ex); }
+            java.util.Set<Path> reality = new java.util.HashSet<>();
+            for (CItem it : mods) {
+                Path newer = RealityModUpdates.newerCopy(it.file, p.version);
+                if (newer != null) { reality.add(it.file); found.put(it.file, Mods.modVersion(newer)); }
+            }
             String failed = problem;
             SwingUtilities.invokeLater(() -> {
                 updateAllBtn.setEnabled(true);
@@ -485,7 +603,12 @@ final class ContentTab {
                 new Thread(() -> {
                     try { ProfileSnapshots.take(base, "Before updating mods"); }
                     catch (Exception ex) { System.out.println("  (couldn't make a save point: " + ex.getMessage() + ")"); }
-                    String summary = updateAll(chosen, dir, p.version);
+                    List<Path> failedReality = RealityModUpdates.install(chosen.stream().map(it -> it.file).filter(reality::contains).toList(), p.version);
+                    long doneReality = chosen.stream().filter(it -> reality.contains(it.file)).count() - failedReality.size();
+                    List<CItem> modrinth = chosen.stream().filter(it -> !reality.contains(it.file)).toList();
+                    String summary = (doneReality > 0 ? "Updated " + doneReality + " Reality Mod" + (doneReality == 1 ? "" : "s") + ".\n" : "")
+                            + (failedReality.isEmpty() ? "" : "Couldn't update " + failedReality.size() + " Reality Mods. Close Minecraft and try again.\n")
+                            + (modrinth.isEmpty() ? "" : updateAll(modrinth, dir, p.version));
                     SwingUtilities.invokeLater(() -> { app.info(summary); refreshMods(); });
                 }, "update-all").start();
             });
@@ -494,7 +617,7 @@ final class ContentTab {
 
     /** Shows the mods with a newer version and lets the player tick which ones to update. */
     private List<CItem> pickUpdates(Config.Profile p, List<CItem> mods, java.util.Map<Path, String> newVersions) {
-        if (mods.isEmpty()) { app.info("All mods from Modrinth are up to date."); return List.of(); }
+        if (mods.isEmpty()) { app.info("All your mods are up to date."); return List.of(); }
         mods.sort((a, b) -> a.name.compareToIgnoreCase(b.name));
         JPanel list = new JPanel();
         list.setLayout(new BoxLayout(list, BoxLayout.Y_AXIS));
@@ -513,7 +636,7 @@ final class ContentTab {
         all.addActionListener(e -> { for (JCheckBox b : boxes) if (b.isEnabled()) b.setSelected(all.isSelected()); });
         JPanel form = new JPanel(new BorderLayout(0, 8));
         form.add(new JLabel("<html>" + mods.size() + " mod" + (mods.size() == 1 ? " has" : "s have")
-                + " a newer version. Tick the ones to update.<br>Your own mods never show up here.</html>"), BorderLayout.NORTH);
+                + " a newer version. Tick the ones to update.<br>Mods that aren't on Modrinth or made by Reality never show up here.</html>"), BorderLayout.NORTH);
         form.add(sc, BorderLayout.CENTER);
         form.add(all, BorderLayout.SOUTH);
         Object[] options = {"Update", "Cancel"};
@@ -550,13 +673,13 @@ final class ContentTab {
         }, "find-doubles").start();
     }
 
-    /** Warns when other mods need this one. True to go on. */
-    private boolean okWithout(CItem it, String action) {
-        if (it.kind != Kind.MOD || !it.enabled) return true;
-        List<String> needers = Mods.neededBy(it.file, it.file.getParent());
+    /** Warns when other mods need these. True to go on. */
+    private boolean okWithout(List<Path> mods, String action) {
+        List<Path> on = mods.stream().filter(m -> m.getFileName().toString().endsWith(".jar")).toList();
+        List<String> needers = on.isEmpty() ? List.of() : Mods.neededBy(on, on.get(0).getParent());
         if (needers.isEmpty()) return true;
-        return app.confirm("These mods need \"" + it.name + "\" to work:\n\n• " + String.join("\n• ", needers)
-                + "\n\nMinecraft may not start without it. " + action + " anyway?");
+        return app.confirm("These mods need " + (on.size() == 1 ? "\"" + Mods.modName(on.get(0)) + "\"" : "the ones you picked") + " to work:\n\n• "
+                + String.join("\n• ", needers) + "\n\nMinecraft may not start then. " + action + " anyway?");
     }
 
     /** Updates every mod in the list and returns the message to show. */

@@ -67,12 +67,25 @@ public final class Launcher {
     /** Optional progress hook so the GUI can show a real progress bar. */
     interface ProgressListener { void update(String phase, int done, int total); }
     static volatile ProgressListener progressListener = null;
+    /** Progress phase sent once, when the game itself has started. */
+    static final String STARTED = "Started";
 
     /** Optional Java override from Settings (a java/java.exe, or a JDK/JRE folder). Empty = bundled JDK. */
     public static volatile String javaOverride = "";
 
     /** Per-launch Java override (set on the launch thread for a profile's own Java). Beats the global one. */
     public static final ThreadLocal<String> JAVA_OVERRIDE_LOCAL = new ThreadLocal<>();
+
+    /** Extra Java options for the game started from this thread. */
+    static final ThreadLocal<List<String>> EXTRA_JAVA_ARGS = ThreadLocal.withInitial(List::of);
+
+    /** Splits typed options on spaces; "quotes" keep one together. */
+    static List<String> splitArgs(String typed) {
+        List<String> out = new ArrayList<>();
+        var m = java.util.regex.Pattern.compile("(?:[^\\s\"]|\"[^\"]*\")+").matcher(typed);
+        while (m.find()) out.add(m.group().replace("\"", ""));
+        return out;
+    }
 
     /** The java executable to launch the game with: per-profile override, else Settings, else this JVM's. */
     private static String javaExecutable() {
@@ -146,7 +159,8 @@ public final class Launcher {
     private static void closeGently(Process p) {
         try {
             boolean asked = false;
-            if (OS.equals("windows")) {      // without /F this only presses the window's X
+            if (OS.equals("windows") && OldGameWindow.pressX(p.pid())) asked = true;
+            else if (OS.equals("windows")) {      // without /F this only presses the window's X
                 Process ask = new ProcessBuilder("taskkill", "/PID", String.valueOf(p.pid())).redirectErrorStream(true).start();
                 ask.getInputStream().readAllBytes();
                 asked = ask.waitFor() == 0;
@@ -169,7 +183,7 @@ public final class Launcher {
             }
         }, "kill-games-on-exit"));
     }
-    private static void progress(String phase, int done, int total) {
+    static void progress(String phase, int done, int total) {
         ProgressListener l = progressListener;
         if (l != null) l.update(phase, done, total);
     }
@@ -555,6 +569,9 @@ public final class Launcher {
                 Map.entry("clientid", "0"),
                 Map.entry("auth_xuid", xuid),
                 Map.entry("user_type", "msa"),
+                Map.entry("user_properties", "{}"),            // these three are only used by versions before 1.9
+                Map.entry("auth_session", accessToken),
+                Map.entry("game_assets", ASSETS.toAbsolutePath().toString()),
                 Map.entry("version_type", v.get("type").getAsString())
         );
 
@@ -567,24 +584,29 @@ public final class Launcher {
         }
 
         // Performance flags: Aikar's well-tested G1GC tuning for smoother frame times.
-        command.add("-XX:+UseG1GC");
-        command.add("-XX:+ParallelRefProcEnabled");
-        command.add("-XX:MaxGCPauseMillis=200");
-        command.add("-XX:+UnlockExperimentalVMOptions");
-        command.add("-XX:+DisableExplicitGC");
-        command.add("-XX:+AlwaysPreTouch");
-        command.add("-XX:G1NewSizePercent=30");
-        command.add("-XX:G1MaxNewSizePercent=40");
-        command.add("-XX:G1HeapRegionSize=8M");
-        command.add("-XX:G1ReservePercent=20");
-        command.add("-XX:G1HeapWastePercent=5");
-        command.add("-XX:G1MixedGCCountTarget=4");
-        command.add("-XX:InitiatingHeapOccupancyPercent=15");
-        command.add("-XX:G1MixedGCLiveThresholdPercent=90");
-        command.add("-XX:G1RSetUpdatingPauseTimePercent=5");
-        command.add("-XX:SurvivorRatio=32");
-        command.add("-XX:+PerfDisableSharedMem");
-        command.add("-XX:MaxTenuringThreshold=1");
+        // Left out when the player picked another garbage collector: Java refuses to start with two.
+        List<String> extra = EXTRA_JAVA_ARGS.get();
+        if (extra.stream().noneMatch(a -> a.matches("-XX:\\+Use\\w+GC") && !a.equals("-XX:+UseG1GC"))) {
+            command.add("-XX:+UseG1GC");
+            command.add("-XX:+ParallelRefProcEnabled");
+            command.add("-XX:MaxGCPauseMillis=200");
+            command.add("-XX:+UnlockExperimentalVMOptions");
+            command.add("-XX:+DisableExplicitGC");
+            command.add("-XX:+AlwaysPreTouch");
+            command.add("-XX:G1NewSizePercent=30");
+            command.add("-XX:G1MaxNewSizePercent=40");
+            command.add("-XX:G1HeapRegionSize=8M");
+            command.add("-XX:G1ReservePercent=20");
+            command.add("-XX:G1HeapWastePercent=5");
+            command.add("-XX:G1MixedGCCountTarget=4");
+            command.add("-XX:InitiatingHeapOccupancyPercent=15");
+            command.add("-XX:G1MixedGCLiveThresholdPercent=90");
+            command.add("-XX:G1RSetUpdatingPauseTimePercent=5");
+            command.add("-XX:SurvivorRatio=32");
+            command.add("-XX:+PerfDisableSharedMem");
+            command.add("-XX:MaxTenuringThreshold=1");
+        }
+        command.addAll(extra);
 
         // JVM arguments (1.13+ provide them; older versions get sensible defaults)
         if (v.has("arguments")) {
@@ -625,6 +647,7 @@ public final class Launcher {
         Process p = pb.start();
         RUNNING.add(p);                          // so closing the launcher closes the game
         if (instanceKey != null) PROCESSES.put(instanceKey, p);
+        progress(STARTED, 1, 1);
         int code;
         try (var reader = new java.io.BufferedReader(
                 new java.io.InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {

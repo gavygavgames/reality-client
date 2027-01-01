@@ -111,14 +111,16 @@ final class Doubles {
         return remove;
     }
 
+    static String remove(List<Path> files) { return moveToBin(files, "Duplicates removed: "); }
+
     /** Moves these to the Recycle Bin and says how it went. */
-    static String remove(List<Path> files) {
+    static String moveToBin(List<Path> files, String done) {
         int n = 0;
         List<String> failed = new ArrayList<>();
         for (Path p : files) {
             try { Trash.move(p); n++; } catch (IOException e) { failed.add(p.getFileName() + ": " + e.getMessage()); }
         }
-        return "Removed " + n + " duplicate" + (n == 1 ? "" : "s") + "."
+        return done + n + "."
                 + (failed.isEmpty() ? "" : "\n\nCouldn't remove:\n• " + String.join("\n• ", failed));
     }
 }

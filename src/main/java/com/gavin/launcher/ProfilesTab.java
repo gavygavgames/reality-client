@@ -40,7 +40,7 @@ final class ProfilesTab {
         JPanel headRow = new JPanel(new BorderLayout());
         headRow.setOpaque(false);
         headRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, 44));
-        headRow.add(app.heading("Profiles", "Pick a profile and hit Play."), BorderLayout.WEST);
+        headRow.add(app.heading("Profiles", "Pick a profile and hit Play. Drag cards to reorder them."), BorderLayout.WEST);
         RoundButton newProf = new RoundButton("+ New profile", GREEN);
         newProf.setForeground(Color.WHITE);
         newProf.setFont(font(DISPLAY_FAMILY, Font.BOLD, 14));
@@ -48,6 +48,11 @@ final class ProfilesTab {
         newProf.addActionListener(e -> app.profileWizard.newProfileWizard());
         JPanel newWrap = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
         newWrap.setOpaque(false);
+        JButton modpack = app.smallButton("+ Modpack");
+        modpack.setToolTipText("Install a modpack from Modrinth as a new profile");
+        modpack.addActionListener(e -> app.modrinthBrowser.browse(ModrinthBrowser.Type.MODPACK));
+        newWrap.add(modpack);
+        newWrap.add(Box.createHorizontalStrut(8));
         newWrap.add(newProf);
         headRow.add(newWrap, BorderLayout.EAST);
         top.add(headRow);
@@ -90,7 +95,10 @@ final class ProfilesTab {
         JButton folder = app.smallButton("Open folder");
         folder.setToolTipText("Opens a folder with ALL your profiles in it (Dawn ones too)");
         folder.addActionListener(e -> openAllProfilesFolder());
-        buttons.add(edit); buttons.add(dup); buttons.add(del); buttons.add(use); buttons.add(undo); buttons.add(folder);
+        JButton copy = app.smallButton("Copy settings");
+        copy.setToolTipText("Copy keybinds or video settings from one profile to another");
+        copy.addActionListener(e -> copySettingsDialog());
+        buttons.add(edit); buttons.add(dup); buttons.add(del); buttons.add(use); buttons.add(copy); buttons.add(undo); buttons.add(folder);
         root.add(buttons, BorderLayout.SOUTH);
 
         dup.addActionListener(e -> {
@@ -122,6 +130,72 @@ final class ProfilesTab {
         use.addActionListener(e -> setActiveProfile(app.selProfile));
         return root;
     }
+
+    /** Card colours to pick from; the default follows the theme. */
+    static final java.util.Map<String, String> COLORS = new java.util.LinkedHashMap<>();
+    static {
+        String[] c = {"Default", "", "Orange", "F97316", "Yellow", "EAB308", "Green", "22C55E", "Teal", "14B8A6",
+                "Blue", "3B82F6", "Purple", "A855F7", "Pink", "EC4899", "Grey", "6B7280"};
+        for (int i = 0; i < c.length; i += 2) COLORS.put(c[i], c[i + 1]);
+    }
+
+    static String colorName(String hex) {
+        for (var e : COLORS.entrySet()) if (e.getValue().equalsIgnoreCase(hex)) return e.getKey();
+        return "Default";
+    }
+
+    static Color colorOf(Config.Profile p) {
+        try { return p.color.isBlank() ? ACCENT : new Color(Integer.parseInt(p.color, 16)); }
+        catch (NumberFormatException bad) { return ACCENT; }
+    }
+
+    /** Copies keybinds, video settings or both between two profiles. */
+    void copySettingsDialog() {
+        List<Config.Profile> all = app.config.profiles;
+        if (all.size() < 2) { app.info("You need two profiles for this."); return; }
+        String[] names = all.stream().map(p -> p.name).toArray(String[]::new);
+        JComboBox<String> from = new JComboBox<>(names), to = new JComboBox<>(names);
+        to.setSelectedItem(app.config.selected().name);
+        from.setSelectedIndex(to.getSelectedIndex() == 0 ? 1 : 0);
+        JCheckBox keys = new JCheckBox("Keybinds", true), video = new JCheckBox("Video settings", true);
+        JPanel form = new JPanel(new GridLayout(0, 1, 0, 6));
+        form.add(new JLabel("Copy from")); form.add(from);
+        form.add(new JLabel("To")); form.add(to);
+        form.add(keys); form.add(video);
+        Object[] options = {"Copy", "Cancel"};
+        JOptionPane pane = new JOptionPane(form, JOptionPane.PLAIN_MESSAGE, JOptionPane.DEFAULT_OPTION, null, options, options[0]);
+        app.showTop(pane, "Copy settings");
+        if (!options[0].equals(pane.getValue())) return;
+        Config.Profile a = all.get(from.getSelectedIndex()), b = all.get(to.getSelectedIndex());
+        if (a == b) { app.info("Pick two different profiles."); return; }
+        if (!keys.isSelected() && !video.isSelected()) { app.info("Tick keybinds, video settings or both."); return; }
+        if (app.profilesRunning.contains(b.name)) { app.info("Close Minecraft (" + b.name + ") first."); return; }
+        new Thread(() -> {
+            String msg;
+            try {
+                ProfileSnapshots.take(folderOf(b), "Before copying settings from " + a.name);
+                int n = GameOptions.copy(folderOf(a), folderOf(b), keys.isSelected(), video.isSelected());
+                msg = "Copied " + n + " settings from " + a.name + " to " + b.name + ".";
+            } catch (Exception ex) { msg = "Nothing was copied: " + ex.getMessage() + "."; }
+            String done = msg;
+            SwingUtilities.invokeLater(() -> app.info(done));
+        }, "copy-settings").start();
+    }
+
+    /** Puts a dragged profile in the place of the one it was dropped on. */
+    void moveProfile(Config.Profile p, Config.Profile onto) {
+        if (p == onto) return;
+        List<Config.Profile> all = app.config.profiles;
+        Config.Profile picked = app.selProfile >= 0 && app.selProfile < all.size() ? all.get(app.selProfile) : p;
+        int at = all.indexOf(onto);
+        all.remove(p);
+        all.add(at, p);
+        app.selProfile = all.indexOf(picked);
+        app.config.save();
+        refreshProfiles();
+    }
+
+    private Config.Profile dropOn;      // the card a dragged one would land on
 
     private static final String KEEP_FILES = "Keep its files", REMOVE_FILES = "Move files to Recycle Bin";
 
@@ -201,6 +275,9 @@ final class ProfilesTab {
         Config.Profile dup = new Config.Profile(newName, src.version, src.loader, src.ramMb);
         dup.gameDir = app.config.freeGameDir(newName, true);
         dup.lockedMods.addAll(src.lockedMods);
+        dup.javaPath = src.javaPath;
+        dup.javaArgs = src.javaArgs;
+        dup.color = src.color;
         app.config.profiles.add(dup);
         app.config.selectedProfile = newName;
         app.config.save();
@@ -337,7 +414,7 @@ final class ProfilesTab {
             @Override protected void paintComponent(Graphics g) {
                 Graphics2D g2 = (Graphics2D) g.create();
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g2.setPaint(new GradientPaint(0, 0, ACCENT.brighter(), 0, getHeight(), ACCENT.darker()));
+                g2.setPaint(new GradientPaint(0, 0, colorOf(p).brighter(), 0, getHeight(), colorOf(p).darker()));
                 g2.fillRoundRect(0, 0, getWidth(), getHeight(), 12, 12);
                 g2.setColor(Color.WHITE);
                 g2.setFont(getFont().deriveFont(Font.BOLD, 22f));
@@ -414,7 +491,7 @@ final class ProfilesTab {
         boolean running = app.profilesRunning.contains(p.name);
         boolean active = p.name.equals(app.config.selectedProfile);
         final boolean[] hov = {false};
-        final int R = 14, CARD_W = 246, BANNER_H = 112;
+        final int R = 14, CARD_W = 246, BANNER_H = 104;
 
         JPanel card = new JPanel(new BorderLayout()) {
             @Override protected void paintComponent(Graphics g) {
@@ -422,7 +499,9 @@ final class ProfilesTab {
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
                 g2.setColor(hov[0] ? SELHOVER : PANEL);
                 g2.fillRoundRect(0, 0, getWidth(), getHeight(), R, R);
-                if (running) { g2.setStroke(new BasicStroke(2f)); g2.setColor(GREEN);
+                if (dropOn == p) { g2.setStroke(new BasicStroke(3f)); g2.setColor(TEXT);
+                    g2.drawRoundRect(1, 1, getWidth() - 3, getHeight() - 3, R, R); }
+                else if (running) { g2.setStroke(new BasicStroke(2f)); g2.setColor(GREEN);
                     g2.drawRoundRect(1, 1, getWidth() - 3, getHeight() - 3, R, R); }
                 else if (active) { g2.setStroke(new BasicStroke(1.6f)); g2.setColor(ACCENT);
                     g2.drawRoundRect(1, 1, getWidth() - 3, getHeight() - 3, R, R); }
@@ -430,7 +509,7 @@ final class ProfilesTab {
             }
         };
         card.setOpaque(false);
-        card.setPreferredSize(new Dimension(CARD_W, 210));
+        card.setPreferredSize(new Dimension(CARD_W, 232));
         card.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
 
         // banner (rounded top corners, square bottom)
@@ -447,7 +526,7 @@ final class ProfilesTab {
                     g2.setColor(new Color(0, 0, 0, 70));
                     g2.fillRect(0, 0, getWidth(), getHeight());
                 } else {
-                    g2.setPaint(new GradientPaint(0, 0, ACCENT.brighter(), getWidth(), getHeight(), ACCENT.darker()));
+                    g2.setPaint(new GradientPaint(0, 0, colorOf(p).brighter(), getWidth(), getHeight(), colorOf(p).darker()));
                     g2.fillRect(0, 0, getWidth(), getHeight());
                     String ini = p.name.isBlank() ? "?" : p.name.substring(0, 1).toUpperCase();
                     g2.setColor(new Color(255, 255, 255, 230));
@@ -499,7 +578,7 @@ final class ProfilesTab {
             stop.addActionListener(e -> app.gameRunner.stopProfile(p));
             actions.add(stop, BorderLayout.CENTER);
         } else {
-            RoundButton play = new RoundButton("Play now", GREEN);
+            RoundButton play = new RoundButton("Play", GREEN);
             play.setForeground(Color.WHITE); play.setFont(font(DISPLAY_FAMILY, Font.BOLD, 14));
             play.setIcon(new GlyphIcon("play", 13));
             play.setIconTextGap(6);
@@ -520,7 +599,8 @@ final class ProfilesTab {
         body.add(actions);
         body.add(Box.createVerticalStrut(6));
 
-        JLabel when = new JLabel(lastPlayedText(p.lastPlayed));
+        JLabel when = new JLabel(lastPlayedText(p.lastPlayed) + playedText(p.playedMs));
+        when.setToolTipText("Time played is counted from the day this was added");
         when.setForeground(MUTED);
         when.setFont(font(UI_FAMILY, Font.PLAIN, 11));
         when.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -536,11 +616,19 @@ final class ProfilesTab {
             public void mouseClicked(java.awt.event.MouseEvent e) {
                 app.selProfile = index; setActiveProfile(index); app.showCard("mods");
             }
+            public void mouseDragged(java.awt.event.MouseEvent e) {
+                Component under = profileCardHost.getComponentAt(SwingUtilities.convertPoint(e.getComponent(), e.getPoint(), profileCardHost));
+                Config.Profile over = under instanceof JComponent c && c.getClientProperty("profile") instanceof Config.Profile o && o != p ? o : null;
+                if (over != dropOn) { dropOn = over; profileCardHost.repaint(); }
+            }
+            public void mouseReleased(java.awt.event.MouseEvent e) {
+                Config.Profile onto = dropOn;
+                dropOn = null;
+                if (onto != null) moveProfile(p, onto);
+            }
         };
-        card.addMouseListener(ma);
-        banner.addMouseListener(ma);
-        name.addMouseListener(ma);
-        badge.addMouseListener(ma);
+        card.putClientProperty("profile", p);
+        for (JComponent c : new JComponent[]{card, banner, name, badge}) { c.addMouseListener(ma); c.addMouseMotionListener(ma); }
         return card;
     }
 
@@ -554,6 +642,12 @@ final class ProfilesTab {
         if (hr < 24) return hr + "h ago";
         if (day < 30) return day + "d ago";
         return (day / 30) + "mo ago";
+    }
+
+    /** "  ·  14 h played", or nothing before the first counted minute. */
+    static String playedText(long ms) {
+        long min = ms / 60000;
+        return min < 1 ? "" : "  ·  " + (min < 60 ? min + " min" : min / 60 + " h") + " played";
     }
 
     /** Category tabs for the Profiles screen (All / Java / Bedrock / Vanilla / Custom). */

@@ -49,6 +49,8 @@ public final class Config {
     public String activeAccount = "";         // name of the signed-in account in use
 
     public List<Profile> profiles = new ArrayList<>();
+    /** Mods that are turned on or off together: group name to mod ids. */
+    public java.util.Map<String, java.util.Set<String>> modGroups = null;
 
     // ---- hosted servers (Dawn-style local hosting) ----
     public List<Server> servers = new ArrayList<>();
@@ -92,6 +94,9 @@ public final class Config {
         public String bannerPath = "";     // optional custom banner image shown on the profile card
         public String category = "Java";   // Java | Bedrock | Custom | Server | Modpack — Profiles-tab filter
         public java.util.Set<String> lockedMods = new java.util.TreeSet<>();   // mod ids that are never updated
+        public String javaArgs = "";       // extra Java options for this profile
+        public String color = "";          // card colour as hex; empty = the theme colour
+        public long playedMs = 0;          // time played, counted since 2.3
         public boolean pinned = false;     // shows under the "Pinned" tab
         public long lastPlayed = 0;        // epoch millis of last launch (for "Xh ago")
 
@@ -191,12 +196,15 @@ public final class Config {
 
     private void ensureDefaults() {
         if (javaByVersion == null) javaByVersion = new java.util.HashMap<>();
+        if (modGroups == null) { modGroups = new java.util.LinkedHashMap<>(); ModGroups.addDefaults(modGroups); }
         if (profiles.isEmpty()) {
             profiles.add(new Profile("Main", "26.2", "vanilla", 4096));
         }
         for (Profile p : profiles) {
             if (p.name == null) p.name = "Profile";
             if (p.lockedMods == null) p.lockedMods = new java.util.TreeSet<>();
+            if (p.javaArgs == null) p.javaArgs = "";
+            if (p.color == null) p.color = "";
             try { if (p.gameDir != null) Path.of(p.gameDir); }
             catch (java.nio.file.InvalidPathException bad) { p.gameDir = null; }   // made by 2.3 or older from a name like "PvP: 1"
             if (p.gameDir == null || p.gameDir.isBlank()) p.gameDir = freeGameDir(p.name, false);
