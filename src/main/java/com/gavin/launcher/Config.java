@@ -2,6 +2,7 @@ package com.gavin.launcher;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.annotations.JsonAdapter;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -18,6 +19,9 @@ public final class Config {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final Path FILE = Path.of("run", "launcher.json");
     private static final Path BACKUP = Path.of("run", "launcher.json.bak");
+    /** The file as it was before sign-ins were locked. They can be read in it, so it only stays for two weeks. */
+    private static final Path UNLOCKED = Path.of("run", "launcher.json.before-lock");
+    private static final long KEEP_UNLOCKED_MS = 14L * 24 * 60 * 60 * 1000;
 
     // ---- global settings ----
     public String username = "Gavin";
@@ -42,6 +46,8 @@ public final class Config {
     public String serverAddress = "";      // the Reality SMP IP / address
     public String smpAbout = "Welcome to the Reality SMP — our survival world. "
             + "Launch a profile, join the server, and build with the crew.";
+
+    public String hiddenNews = "";         // the server news you pressed Hide on
 
     // ---- Microsoft accounts (device-code sign-in) ----
     public String azureClientId = "";         // your Azure app's Application (client) ID
@@ -80,7 +86,8 @@ public final class Config {
     public static final class Account {
         public String name;
         public String uuid;
-        public String refreshToken;
+        @JsonAdapter(Secret.Adapter.class)
+        public String refreshToken;        // locked with Windows encryption in the file
         public Account() { }
         public Account(String name, String uuid, String refreshToken) {
             this.name = name; this.uuid = uuid; this.refreshToken = refreshToken;
@@ -119,6 +126,7 @@ public final class Config {
     public static Config load() {
         Config c = read(FILE);
         if (c != null) {
+            c.lockSignIns();
             try { Files.copy(FILE, BACKUP, StandardCopyOption.REPLACE_EXISTING); } catch (Exception ignored) { }
             return c;
         }
@@ -134,6 +142,21 @@ public final class Config {
         }
         c.save();
         return c;
+    }
+
+    /** Saves sign-ins from 2.3 or older again, now locked. Everything stays as it is when the backup can't be made. */
+    private void lockSignIns() {
+        try {
+            if (Files.exists(UNLOCKED) && System.currentTimeMillis() - Files.getLastModifiedTime(UNLOCKED).toMillis() > KEEP_UNLOCKED_MS) Files.delete(UNLOCKED);
+            String file = Files.readString(FILE);
+            boolean open = false;
+            for (Account a : accounts) if (a.refreshToken != null && !a.refreshToken.isBlank() && file.contains(GSON.toJson(a.refreshToken))) open = true;
+            if (!open) return;
+            if (!Files.exists(UNLOCKED)) Files.copy(FILE, UNLOCKED);
+            save();
+        } catch (Exception e) {
+            System.out.println("(couldn't lock the saved sign-ins: " + e.getMessage() + ")");
+        }
     }
 
     /** The settings in this file, or null if it's missing or damaged. */

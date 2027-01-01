@@ -101,6 +101,13 @@ final class HomeTab {
         topStack.add(hero);
         topStack.add(Box.createVerticalStrut(12));
         topStack.add(buildPlayCard());
+        JPanel news = new JPanel(new BorderLayout());
+        news.setOpaque(false);
+        news.setBorder(new EmptyBorder(12, 0, 0, 0));
+        news.setAlignmentX(Component.LEFT_ALIGNMENT);
+        news.setVisible(false);
+        topStack.add(news);
+        News.load(app, news);
         root.add(topStack, BorderLayout.NORTH);
 
         // ---- profile rows ----
