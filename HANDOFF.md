@@ -176,7 +176,7 @@ Screens reach shared things through `app.` (for example `app.config`, `app.info(
 Client HUD / QoL:
 - **coords-only** — F3 shows only XYZ/Block coords; toggle keybind.
 - **clear-vision** (26.2) — removes all fog + Darkness/Blindness dim; one toggle.
-- **pvp-mod** — HUD bundle: armor+durability, potion timers, low-fire overlay, horse stats (incl. jump), saturation rendered as gold drumsticks over hunger icons, small-totem scale. Hides vanilla potion HUD.
+- **pvp-mod** — HUD bundle: armor+durability, potion timers, low-fire overlay, horse stats (incl. jump), saturation rendered as gold drumsticks over hunger icons, small-totem scale. Hides vanilla potion HUD. HUD editor: every piece has an X (removes it) and a corner (resizes it), plus an "On / off" page with all pieces (1.2.0, 2027-01-01).
 - **multibind** (26.2) — bind several keys to one action; in-game config GUI.
 - **stack-drop** (26.2) — rebind "drop whole stack" off Left Ctrl.
 - **gui-keys** — keyboard control of inventory/container GUIs.
