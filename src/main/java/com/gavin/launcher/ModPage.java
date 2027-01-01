@@ -30,7 +30,7 @@ final class ModPage {
         app.modrinthBrowser.loadModIcon(r.iconUrl, 64, icon);
         head.add(icon, BorderLayout.WEST);
         JLabel title = new JLabel("<html><b style='font-size:16px'>" + ModrinthBrowser.htmlEsc(r.title) + "</b><br>"
-                + "<font color='#9AA0AA'>by " + ModrinthBrowser.htmlEsc(r.author) + "  ·  "
+                + "<font color='" + hex(MUTED) + "'>by " + ModrinthBrowser.htmlEsc(r.author) + "  ·  "
                 + String.format("%,d", r.downloads) + " downloads</font></html>");
         title.setForeground(TEXT);
         head.add(title, BorderLayout.CENTER);

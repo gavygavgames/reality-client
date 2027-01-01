@@ -19,15 +19,233 @@ final class WardrobeTab {
 
     // ============================================================ WARDROBE tab
 
+    private PlayerPreview preview;
+    private JPanel skinShelf, capeShelf;
+    private final java.util.Map<Path, Gif> shown = new java.util.concurrent.ConcurrentHashMap<>();
+    private volatile BufferedImage wornSkin, wornCape;
+    private volatile Gif movingSkin, movingCape;
+
+    static Path shelf(String kind) { return LauncherGui.ROOT.resolve("wardrobe").resolve(kind); }
+
+    /** The whole screen: the 3D preview next to everything you can change. */
     JComponent buildWardrobeTab() {
-        JPanel root = new JPanel();
+        JPanel all = new JPanel(new BorderLayout(16, 0));
+        all.setOpaque(false);
+        JPanel west = new JPanel(new BorderLayout());
+        west.setOpaque(false);
+        preview = new PlayerPreview();
+        preview.wear(() -> movingSkin != null ? movingSkin.now() : wornSkin != null ? wornSkin : app.accountsUi.activeSkin(),
+                () -> movingCape != null ? movingCape.now() : wornCape);
+        west.add(preview, BorderLayout.NORTH);
+        all.add(west, BorderLayout.WEST);
+        all.add(buildChoices(), BorderLayout.CENTER);
+        keepWorn();
+        refreshShelves();
+        return all;
+    }
+
+    /** What is worn now, or null. A cape that is switched off isn't worn. */
+    private Path worn(String kind) {
+        Config.Profile p = app.config.selected();
+        for (Path f : kind.equals("skins") ? new Path[]{skinGifFile(p), skinFile(p)} : new Path[]{capeGifFile(p), capeFile(p)})
+            if (Files.exists(f)) return f;
+        return null;
+    }
+
+    /** Puts a skin or cape from before the shelves existed on its shelf, so switching can't lose it. */
+    private void keepWorn() {
+        for (String kind : new String[]{"skins", "capes"}) {
+            Path f = worn(kind);
+            try { if (f != null && onShelf(kind, f) == null) toShelf(kind, f, "My " + kind.substring(0, 4)); }
+            catch (Exception ex) { System.out.println("  (couldn't keep your " + kind + ": " + ex.getMessage() + ")"); }
+        }
+    }
+
+    private static java.util.List<Path> shelfFiles(String kind) {
+        try (var s = Files.list(shelf(kind))) {
+            return s.filter(f -> f.getFileName().toString().toLowerCase().matches(".*\\.(png|gif)")).sorted().toList();
+        } catch (java.io.IOException none) { return java.util.List.of(); }
+    }
+
+    /** The shelf copy with the same contents as this file, or null. */
+    private static Path onShelf(String kind, Path file) throws java.io.IOException {
+        for (Path f : shelfFiles(kind)) if (Files.mismatch(f, file) == -1) return f;
+        return null;
+    }
+
+    private Path toShelf(String kind, Path file, String name) throws java.io.IOException {
+        Path same = onShelf(kind, file);
+        if (same != null) return same;
+        Files.createDirectories(shelf(kind));
+        String base = Config.safeFolder(name), end = Gif.is(file) ? ".gif" : ".png";
+        Path to = shelf(kind).resolve(base + end);
+        for (int i = 2; Files.exists(to); i++) to = shelf(kind).resolve(base + " " + i + end);
+        Files.copy(file, to);
+        return to;
+    }
+
+    /** Puts this skin or cape on in every profile. */
+    void wear(String kind, Path file) {
+        boolean skin = kind.equals("skins"), gif = Gif.is(file);
+        try {
+            for (Config.Profile p : app.config.profiles) {
+                Path png = skin ? skinFile(p) : capeFile(p), moving = skin ? skinGifFile(p) : capeGifFile(p);
+                Files.createDirectories(png.getParent());
+                Files.copy(file, gif ? moving : png, StandardCopyOption.REPLACE_EXISTING);
+                Files.deleteIfExists(gif ? png : moving);       // the mod shows the .gif if both are there
+                if (!skin) { Files.deleteIfExists(capeOff(png)); Files.deleteIfExists(capeOff(moving)); }
+            }
+            if (!skin && !app.config.capeEnabled) { app.config.capeEnabled = true; app.config.save(); }
+        } catch (Exception ex) { app.info("Couldn't put it on: " + ex.getMessage()); }
+        refreshShelves();
+    }
+
+    /** Fills both shelves and dresses the preview, reading the pictures in the background. */
+    void refreshShelves() {
+        if (skinShelf == null) return;
+        if (capeToggle != null) capeToggle.setSelected(app.config.capeEnabled);
+        new Thread(() -> {
+            Path s = worn("skins"), c = worn("capes");
+            movingSkin = moving(s); movingCape = moving(c);
+            wornSkin = still(s); wornCape = still(c);
+            for (String kind : new String[]{"skins", "capes"}) {
+                java.util.List<JComponent> tiles = new java.util.ArrayList<>();
+                Path on = null;
+                try { Path w = kind.equals("skins") ? s : c; on = w == null ? null : onShelf(kind, w); } catch (java.io.IOException ignored) { }
+                for (Path f : shelfFiles(kind)) tiles.add(tile(kind, f, f.equals(on)));
+                SwingUtilities.invokeLater(() -> {
+                    JPanel shelf = kind.equals("skins") ? skinShelf : capeShelf;
+                    shelf.removeAll();
+                    if (tiles.isEmpty()) shelf.add(app.muted("Nothing saved yet. Add one and it stays here."));
+                    for (JComponent t : tiles) shelf.add(t);
+                    shelf.revalidate();
+                    shelf.repaint();
+                    if (preview != null) preview.repaint();
+                });
+            }
+        }, "wardrobe").start();
+    }
+
+    private static Gif moving(Path f) {
+        try { Gif g = f != null && Gif.is(f) ? Gif.read(f, 512) : null; return g != null && g.animated() ? g : null; }
+        catch (Exception | OutOfMemoryError ex) { return null; }
+    }
+
+    private static BufferedImage still(Path f) {
+        try { BufferedImage i = f == null ? null : ImageIO.read(f.toFile()); return i == null ? null : Gif.scaled(i, i.getWidth(), i.getHeight()); }
+        catch (Exception ex) { return null; }
+    }
+
+    private JComponent tile(String kind, Path f, boolean on) {
+        BufferedImage img = still(f);
+        boolean skin = kind.equals("skins");
+        BufferedImage look = new BufferedImage(48, 60, BufferedImage.TYPE_INT_ARGB);
+        if (img != null && img.getWidth() >= 64 && img.getHeight() >= 32) {
+            int k = img.getWidth() / 64;
+            Graphics2D g = look.createGraphics();
+            if (skin) {
+                g.drawImage(img.getSubimage(8 * k, 8 * k, 8 * k, 8 * k), 2, 8, 44, 44, null);
+                g.drawImage(img.getSubimage(40 * k, 8 * k, 8 * k, 8 * k), 2, 8, 44, 44, null);
+            } else g.drawImage(img.getSubimage(k, k, 10 * k, 16 * k), 6, 2, 36, 56, null);
+            g.dispose();
+        }
+        String name = f.getFileName().toString().replaceAll("\\.(png|gif)$", "");
+        JLabel l = new JLabel(name.length() > 11 ? name.substring(0, 10) + "…" : name, new ImageIcon(look), SwingConstants.CENTER);
+        l.setHorizontalTextPosition(SwingConstants.CENTER);
+        l.setVerticalTextPosition(SwingConstants.BOTTOM);
+        l.setForeground(on ? TEXT : MUTED);
+        l.setFont(font(UI_FAMILY, Font.PLAIN, 12));
+        l.setPreferredSize(new Dimension(88, 92));
+        l.setOpaque(true);
+        l.setBackground(PANEL);
+        l.setBorder(BorderFactory.createLineBorder(on ? ACCENT : PANEL, 2));
+        l.setToolTipText(name + (on ? " (on now)" : ": click to put it on") + ". Right-click for more");
+        l.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        l.addMouseListener(new java.awt.event.MouseAdapter() {
+            @Override public void mouseReleased(java.awt.event.MouseEvent e) {
+                if (!l.contains(e.getPoint())) return;
+                if (SwingUtilities.isLeftMouseButton(e)) { if (!on) wear(kind, f); return; }
+                JPopupMenu menu = new JPopupMenu();
+                if (!on) menu.add("Put on").addActionListener(x -> wear(kind, f));
+                if (skin && !Gif.is(f)) menu.add("Use as my real Minecraft skin…").addActionListener(x -> changeRealSkin(f));
+                menu.add("Delete").addActionListener(x -> {
+                    if (!app.confirm("Delete \"" + name + "\" from your saved " + kind + "?\nIt goes to the Recycle Bin."
+                            + (on ? " You keep wearing it until you pick another one." : ""))) return;
+                    try { Trash.move(f); } catch (Exception ex) { app.info("Couldn't delete it: " + ex.getMessage()); }
+                    refreshShelves();
+                });
+                menu.show(l, e.getX(), e.getY());
+            }
+        });
+        return l;
+    }
+
+    /** Changes the skin everyone sees. Always asks first. */
+    void changeRealSkin(Path png) {
+        Config.Account acct = app.config.activeAcct();
+        if (acct == null) { app.info("Sign in first."); return; }
+        BufferedImage img = still(png);
+        if (img == null || img.getWidth() != 64 || (img.getHeight() != 64 && img.getHeight() != 32)) {
+            app.info("Minecraft only takes skins of 64×64 or 64×32 pixels."); return;
+        }
+        boolean slim = img.getHeight() == 64 && (img.getRGB(54, 20) >>> 24) == 0;
+        if (!app.confirm("Change the real Minecraft skin of " + acct.name + "?\n\nEveryone on every server will see it."
+                + (slim ? "\nIt will use the slim arms." : ""))) return;
+        new Thread(() -> {
+            String msg;
+            try {
+                Auth.Session s = Auth.session(app.clientId(), acct, m -> System.out.println("  " + m));
+                app.config.save();
+                Auth.setSkin(s.accessToken, png, slim);
+                app.accountsUi.forgetSkin(s.uuid);
+                msg = "Your skin is changed. Rejoin a server to see it there.";
+            } catch (Exception ex) { msg = "Your skin wasn't changed: " + GameRunner.reason(ex); }
+            String done = msg;
+            SwingUtilities.invokeLater(() -> { refreshAvatar(); app.info(done); });
+        }, "change-skin").start();
+    }
+
+    /** Makes a cape out of a video, after getting the converter the first time. */
+    private void capeFromVideo(JLabel status) {
+        File video = app.pickFileNative("Pick a video", "mp4", "mov", "webm", "mkv", "avi");
+        if (video == null) return;
+        if (!VideoCape.hasConverter() && !app.confirm("The first time, this downloads FFmpeg, a free video converter (about 180 MB).\nContinue?")) return;
+        status.setText("Working…");
+        new Thread(() -> {
+            Path gif = null;
+            String msg = null;
+            try {
+                if (!VideoCape.hasConverter()) VideoCape.downloadConverter(t -> SwingUtilities.invokeLater(() -> status.setText(t)));
+                SwingUtilities.invokeLater(() -> status.setText("Making the cape…"));
+                gif = Files.createTempFile("cape", ".gif");
+                VideoCape.convert(video.toPath(), gif);
+                Path saved = toShelf("capes", gif, video.getName().replaceAll("\\.[^.]+$", ""));
+                SwingUtilities.invokeLater(() -> wear("capes", saved));
+            } catch (Exception ex) { msg = "The cape wasn't made: " + GameRunner.reason(ex); }
+            finally { if (gif != null) try { Files.deleteIfExists(gif); } catch (java.io.IOException ignored) { } }
+            String problem = msg;
+            SwingUtilities.invokeLater(() -> { status.setText(""); if (problem != null) app.info(problem); });
+        }, "video-cape").start();
+    }
+
+    private JCheckBox capeToggle;
+
+    private JPanel newShelf() {
+        JPanel p = new JPanel(new WrapLayout(FlowLayout.LEFT, 8, 8));
+        p.setOpaque(false);
+        p.setAlignmentX(Component.LEFT_ALIGNMENT);
+        return p;
+    }
+
+    private JComponent buildChoices() {
+        JPanel root = new VList();
         root.setOpaque(false);
         root.setLayout(new BoxLayout(root, BoxLayout.Y_AXIS));
-        root.add(app.heading("Wardrobe", "Your skin, cape and cosmetics."));
+        root.add(app.heading("Wardrobe", "Click a saved skin or cape to put it on."));
         root.add(Box.createVerticalStrut(14));
 
         // ---- Skin ----
-        root.add(app.heading("Skin", "Shown as your launcher avatar."));
+        root.add(app.heading("Launcher avatar", "The little head you see in the launcher."));
         JPanel skinRow = app.row();
         skinRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, 64));
         app.settingsTab.settingsSkinPreview = new JLabel();
@@ -38,48 +256,48 @@ final class WardrobeTab {
         clear.addActionListener(e -> { app.config.skinPath = ""; app.config.save(); refreshAvatar(); });
         skinRow.add(app.settingsTab.settingsSkinPreview); skinRow.add(pick); skinRow.add(clear);
         root.add(skinRow);
-        JLabel skinNote = app.muted("<html>The skin shows as your launcher avatar. Your real in-game skin "
-                + "comes from your Microsoft account.</html>");
-        skinNote.setAlignmentX(Component.LEFT_ALIGNMENT);
-        root.add(skinNote);
 
         // ---- Reality skin (in-game custom skin, PNG or animated GIF) ----
         root.add(Box.createVerticalStrut(18));
         root.add(app.heading("Reality skin", "A custom in-game skin only Reality Client players can see."));
         JPanel rsRow = app.row();
         rsRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, 64));
-        JLabel rsStatus = app.muted(realitySkinIsSet() ? "set" : "none");
-        JButton rsSet = app.smallButton("Set skin (PNG/GIF)…");
-        rsSet.addActionListener(e -> { setRealitySkin(); rsStatus.setText(realitySkinIsSet() ? "set" : "none"); });
-        JButton rsClear = app.smallButton("Remove");
-        rsClear.addActionListener(e -> { clearRealitySkin(); rsStatus.setText(realitySkinIsSet() ? "set" : "none"); });
-        rsRow.add(rsSet); rsRow.add(rsClear); rsRow.add(rsStatus);
+        JButton rsSet = app.smallButton("Add skin…");
+        rsSet.addActionListener(e -> setRealitySkin());
+        JButton rsClear = app.smallButton("Take off");
+        rsClear.addActionListener(e -> { clearRealitySkin(); refreshShelves(); });
+        JButton real = app.smallButton("Change my real skin…");
+        real.addActionListener(e -> {
+            File f = app.pickFileNative("Pick a skin (64×64 PNG)", "png");
+            if (f != null) changeRealSkin(f.toPath());
+        });
+        rsRow.add(rsSet); rsRow.add(rsClear); rsRow.add(real);
+        skinShelf = newShelf();
+        root.add(skinShelf);
         root.add(rsRow);
-        root.add(app.muted("A 64×64 PNG skin, or an animated GIF, shown on your character to other Reality Client players. Rejoin the server to apply."));
+        root.add(app.muted("A 64×64 PNG or an animated GIF. Rejoin the server to show it."));
 
         // ---- Cape ----
         root.add(Box.createVerticalStrut(18));
         root.add(app.heading("Cape", "A custom cape only Reality Client players can see."));
         JPanel capeRow = app.row();
         capeRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, 80));
-        JLabel capePreview = new JLabel();
-        capePreview.setPreferredSize(new Dimension(44, 70));
-        JLabel capeStatus = app.muted(capeIsSet() ? "set" : "none");
-        Runnable refreshCape = () -> {
-            capePreview.setIcon(capePreviewIcon(44, 70));
-            capeStatus.setText(capeIsSet() ? "set" : "none");
-        };
-        refreshCape.run();
-        JButton capeSet = app.smallButton("Set cape image…");
-        capeSet.addActionListener(e -> { setCapeImage(); applyCapeEnabled(app.config.capeEnabled); refreshCape.run(); });
-        JButton capeClear = app.smallButton("Remove");
-        capeClear.addActionListener(e -> { clearCapeImage(); refreshCape.run(); });
-        capeRow.add(capePreview); capeRow.add(capeSet); capeRow.add(capeClear); capeRow.add(capeStatus);
+        JLabel capeStatus = app.muted("");
+        JButton capeSet = app.smallButton("Add cape…");
+        capeSet.addActionListener(e -> setCapeImage());
+        JButton capeVideo = app.smallButton("From video…");
+        capeVideo.setToolTipText("The first " + VideoCape.SECONDS + " seconds of a video become an animated cape");
+        capeVideo.addActionListener(e -> capeFromVideo(capeStatus));
+        JButton capeClear = app.smallButton("Take off");
+        capeClear.addActionListener(e -> { clearCapeImage(); refreshShelves(); });
+        capeRow.add(capeSet); capeRow.add(capeVideo); capeRow.add(capeClear); capeRow.add(capeStatus);
+        capeShelf = newShelf();
+        root.add(capeShelf);
         root.add(capeRow);
-        root.add(app.muted("A 64×32 PNG or animated GIF, shown to other Reality Client players. Rejoin the server to apply."));
+        root.add(app.muted("A 64×32 PNG or an animated GIF. Rejoin the server to show it."));
 
         // Toggle: use the custom Reality cape, or fall back to your official Minecraft cape.
-        JCheckBox capeToggle = new JCheckBox("Use my custom Reality cape (PNG/GIF)", app.config.capeEnabled);
+        capeToggle = new JCheckBox("Use my custom Reality cape (PNG/GIF)", app.config.capeEnabled);
         capeToggle.setOpaque(false);
         capeToggle.setForeground(TEXT);
         capeToggle.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -87,7 +305,7 @@ final class WardrobeTab {
             app.config.capeEnabled = capeToggle.isSelected();
             app.config.save();
             applyCapeEnabled(app.config.capeEnabled);
-            refreshCape.run();
+            refreshShelves();
         });
         root.add(capeToggle);
         root.add(app.muted("Off = your official Minecraft cape shows instead. On = your custom PNG/GIF cape. Rejoin to apply."));
@@ -169,34 +387,6 @@ final class WardrobeTab {
         return sp;
     }
 
-    /** Preview of the active profile's cape — the cape's back panel, or a placeholder tile. */
-    ImageIcon capePreviewIcon(int w, int h) {
-        try {
-            Config.Profile p = app.config.selected();
-            Path f = null;
-            for (Path cand : new Path[]{capeGifFile(p), capeFile(p), capeOff(capeGifFile(p)), capeOff(capeFile(p))}) {
-                if (Files.exists(cand)) { f = cand; break; }
-            }
-            if (f != null && Files.exists(f)) {
-                java.awt.image.BufferedImage img = ImageIO.read(f.toFile());
-                if (img != null) {
-                    double sx = img.getWidth() / 64.0, sy = img.getHeight() / 32.0;
-                    int cx = (int) Math.round(1 * sx), cy = (int) Math.round(1 * sy);
-                    int cw = Math.max(1, Math.min((int) Math.round(10 * sx), img.getWidth() - cx));
-                    int ch = Math.max(1, Math.min((int) Math.round(16 * sy), img.getHeight() - cy));
-                    java.awt.image.BufferedImage back = img.getSubimage(cx, cy, cw, ch);
-                    java.awt.image.BufferedImage out = new java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_ARGB);
-                    Graphics2D g = out.createGraphics();
-                    g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
-                    g.drawImage(back, 0, 0, w, h, null);
-                    g.dispose();
-                    return new ImageIcon(out);
-                }
-            }
-        } catch (Exception ignored) { }
-        return app.modrinthBrowser.placeholderIcon(Math.min(w, h));
-    }
-
     void chooseSkin() {
         File f = app.pickFileNative("Pick a skin (PNG)", "png");
         if (f == null) return;
@@ -243,11 +433,6 @@ final class WardrobeTab {
         return LauncherGui.ROOT.resolve(p.gameDir).resolve("config").resolve("reality-skin.gif");
     }
 
-    boolean realitySkinIsSet() {
-        Config.Profile p = app.config.selected();
-        return Files.exists(skinFile(p)) || Files.exists(skinGifFile(p));
-    }
-
     /** Pick a PNG or animated GIF skin and install it in every profile's config folder. */
     void setRealitySkin() {
         File src = app.pickFileNative("Pick a skin (64×64 PNG/WebP, or an animated GIF)", "png", "gif", "webp");
@@ -260,21 +445,16 @@ final class WardrobeTab {
                 if (!app.confirm("A Minecraft skin is 64×64 (or legacy 64×32). Yours is " + img.getWidth() + "×"
                         + img.getHeight() + " — it may look wrong. Use it anyway?")) return;
             }
-            int n = 0;
-            for (Config.Profile p : app.config.profiles) {
-                Path png = skinFile(p), gifDest = skinGifFile(p);
-                Files.createDirectories(png.getParent());
-                if (gif) {
-                    Files.copy(src.toPath(), gifDest, StandardCopyOption.REPLACE_EXISTING);
-                    Files.deleteIfExists(png);           // the .gif wins, so drop any old static skin
-                } else {
-                    app.writeStaticPng(src, img, png);
-                    Files.deleteIfExists(gifDest);
-                }
-                n++;
+            Path file = src.toPath();
+            Path png = null;
+            if (!gif && !src.getName().toLowerCase().endsWith(".png")) {      // Minecraft only reads PNG
+                png = Files.createTempFile("wardrobe", ".png");
+                ImageIO.write(img, "png", png.toFile());
+                file = png;
             }
-            app.info((gif ? "Animated skin" : "Skin") + " set for " + n + " profile" + (n == 1 ? "" : "s")
-                    + ". Rejoin the server to show it.");
+            Path saved = toShelf("skins", file, src.getName().replaceAll("\\.[^.]+$", ""));
+            if (png != null) Files.deleteIfExists(png);
+            wear("skins", saved);
         } catch (Exception ex) {
             app.info("Couldn't set the skin: " + ex.getMessage());
         }
@@ -306,13 +486,6 @@ final class WardrobeTab {
     /** The "disabled" sibling of a cape file (hidden from the mod when the toggle is off). */
     Path capeOff(Path active) {
         return active.resolveSibling(active.getFileName().toString() + ".off");
-    }
-
-    /** True if the active profile has a cape image set (whether currently enabled or disabled). */
-    boolean capeIsSet() {
-        Config.Profile p = app.config.selected();
-        return Files.exists(capeFile(p)) || Files.exists(capeGifFile(p))
-                || Files.exists(capeOff(capeFile(p))) || Files.exists(capeOff(capeGifFile(p)));
     }
 
     /**
@@ -363,21 +536,16 @@ final class WardrobeTab {
                 if (!app.confirm("A Minecraft cape is 64×32. Yours is " + img.getWidth() + "×" + img.getHeight()
                         + " — it may look wrong. Use it anyway?")) return;
             }
-            int n = 0;
-            for (Config.Profile p : app.config.profiles) {
-                Path png = capeFile(p), gifDest = capeGifFile(p);
-                Files.createDirectories(png.getParent());
-                if (gif) {
-                    Files.copy(src.toPath(), gifDest, StandardCopyOption.REPLACE_EXISTING);
-                    Files.deleteIfExists(png);           // the .gif wins, so remove any old static cape
-                } else {
-                    app.writeStaticPng(src, img, png);
-                    Files.deleteIfExists(gifDest);
-                }
-                n++;
+            Path file = src.toPath();
+            Path png = null;
+            if (!gif && !src.getName().toLowerCase().endsWith(".png")) {      // Minecraft only reads PNG
+                png = Files.createTempFile("wardrobe", ".png");
+                ImageIO.write(img, "png", png.toFile());
+                file = png;
             }
-            app.info((gif ? "Animated cape" : "Cape") + " set for " + n + " profile" + (n == 1 ? "" : "s")
-                    + ". Rejoin the server to show it.");
+            Path saved = toShelf("capes", file, src.getName().replaceAll("\\.[^.]+$", ""));
+            if (png != null) Files.deleteIfExists(png);
+            wear("capes", saved);
         } catch (Exception ex) {
             app.info("Couldn't set the cape: " + ex.getMessage());
         }

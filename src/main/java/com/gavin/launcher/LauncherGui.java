@@ -40,6 +40,7 @@ public final class LauncherGui {
     final ModrinthBrowser modrinthBrowser = new ModrinthBrowser(this);
     final ServersTab serversTab = new ServersTab(this);
     final WorldsTab worldsTab = new WorldsTab(this);
+    final ScreenshotsTab screenshotsTab = new ScreenshotsTab(this);
     final LogsTab logsTab = new LogsTab(this);
     final WardrobeTab wardrobeTab = new WardrobeTab(this);
     final SettingsTab settingsTab = new SettingsTab(this);
@@ -102,18 +103,10 @@ public final class LauncherGui {
         SwingUtilities.invokeLater(() -> new LauncherGui().build());
     }
 
-    /** Set the global accent colour from config (hex like "EF4444"); default Reality red. */
-    void applyAccent() {
-        try {
-            String hex = config.accentColor == null ? "" : config.accentColor.trim().replace("#", "");
-            if (!hex.isEmpty()) ACCENT = new Color(Integer.parseInt(hex, 16));
-        } catch (Exception ignored) { }
-    }
-
     /** Modern flat dark theme (FlatLaf) tuned to our palette + rounded corners. */
     void setupTheme() {
         try {
-            com.formdev.flatlaf.FlatDarkLaf.setup();   // install first...
+            if (light) com.formdev.flatlaf.FlatLightLaf.setup(); else com.formdev.flatlaf.FlatDarkLaf.setup();   // install first...
             // ...then override its defaults with our palette + rounded corners
             UIManager.put("defaultFont", font(UI_FAMILY, Font.PLAIN, 15));  // bigger text everywhere
             UIManager.put("Button.arc", 14);
@@ -141,7 +134,7 @@ public final class LauncherGui {
     }
 
     void build() {
-        applyAccent();                               // theme colour from Settings
+        applyColors(config.colorTheme, config.accentColor);
         Launcher.javaOverride = config.javaPath;     // Java override from Settings
         applyFontTheme(config.theme);                 // Pixel-Art theme (or default) fonts
         try { ImageIO.scanForPlugins(); } catch (Exception ignored) { }  // register WebP reader for mod icons
@@ -159,7 +152,17 @@ public final class LauncherGui {
         frame.setLocationRelativeTo(null);
         frame.getContentPane().setBackground(BG);
 
-        // swappable content pages (with ambient gradient background)
+        fillWindow();
+        redirectConsoleToLog();
+        frame.setVisible(true);
+
+        showCard("home");
+        wardrobeTab.refreshAvatar();
+        startBackgroundWork();
+    }
+
+    /** Fills the window with the sidebar, the screens and the bar at the bottom, in the colours and fonts of now. */
+    private void fillWindow() {
         cardLayout = new CardLayout();
         cards = new BackgroundPanel(cardLayout);
         // Build only the Home card now; the rest build the first time they're opened (faster startup).
@@ -169,6 +172,7 @@ public final class LauncherGui {
         cardBuilders.put("mods",     contentTab::buildModsTab);
         cardBuilders.put("wardrobe", wardrobeTab::buildWardrobeTab);
         cardBuilders.put("worlds",   worldsTab::buildWorldsTab);
+        cardBuilders.put("screenshots", screenshotsTab::build);
         cardBuilders.put("logs",     logsTab::buildLogsTab);
         cardBuilders.put("server",   serversTab::buildServerCard);
         cardBuilders.put("settings", settingsTab::buildSettingsTab);
@@ -181,12 +185,34 @@ public final class LauncherGui {
 
         frame.add(buildSidebar(), BorderLayout.WEST);
         frame.add(main, BorderLayout.CENTER);
+    }
 
-        redirectConsoleToLog();
-        frame.setVisible(true);
-
-        showCard("home");
+    /** Shows new colours and fonts right away by building the window again. */
+    void restyle() {
+        String card = currentCard, said = log.getText(), step = progress.getString();
+        applyColors(config.colorTheme, config.accentColor);
+        applyFontTheme(config.theme);
+        setupTheme();
+        frame.getContentPane().removeAll();
+        frame.getContentPane().setBackground(BG);
+        SwingUtilities.updateComponentTreeUI(frame);
+        navButtons.clear();
+        builtCards.clear();
+        serversTab.serverLogs.values().forEach(serversTab::style);
+        fillWindow();
+        log.setText(said);
+        gameRunner.updateLaunchUI();
+        if (launchingCount > 0) progress.setString(step);
+        if (pendingUpdate != null) { updateBtn.setText("Update to " + pendingUpdate.version()); updateBtn.setVisible(true); }
+        showCard(card, false);
         wardrobeTab.refreshAvatar();
+        accountsUi.refreshAccount();
+        frame.revalidate();
+        frame.repaint();
+    }
+
+    private void startBackgroundWork() {
+
         accountsUi.refreshAccount();
         versionsUi.loadVersions();
         String startCard = System.getenv("RC_CARD");
@@ -382,7 +408,7 @@ public final class LauncherGui {
         ImageIcon logoIcon = loadScaledIcon("reality-content/logo.png", 30);
         JLabel logo = logoIcon != null
                 ? new JLabel("  Reality Client", logoIcon, SwingConstants.LEFT)
-                : new JLabel("<html><span style='color:#EF4444'>❖</span> Reality <b>Client</b></html>");
+                : new JLabel("<html><span style='color:" + hex(ACCENT) + "'>❖</span> Reality <b>Client</b></html>");
         logo.setIconTextGap(8);
         logo.setForeground(TEXT);
         logo.setFont(font(DISPLAY_FAMILY, Font.BOLD, 16));
@@ -399,6 +425,8 @@ public final class LauncherGui {
         side.add(navButton("Wardrobe", "wardrobe"));
         side.add(Box.createVerticalStrut(4));
         side.add(navButton("Worlds", "worlds"));
+        side.add(Box.createVerticalStrut(4));
+        side.add(navButton("Screenshots", "screenshots"));
         side.add(Box.createVerticalStrut(4));
         side.add(navButton("Logs", "logs"));
         side.add(Box.createVerticalStrut(4));
@@ -454,6 +482,7 @@ public final class LauncherGui {
             case "mods"     -> new Color(0xF97316);  // orange
             case "wardrobe" -> new Color(0xEC4899);  // pink
             case "worlds"   -> new Color(0x06B6D4);  // cyan
+            case "screenshots" -> new Color(0x8BC34A);  // lime
             case "logs"     -> new Color(0xA855F7);  // purple
             case "server"   -> new Color(0x14B8A6);  // teal
             case "settings" -> new Color(0xF5B301);  // amber
@@ -500,6 +529,7 @@ public final class LauncherGui {
             case "mods":     return "Content";
             case "wardrobe": return "Wardrobe";
             case "worlds":   return "Worlds";
+            case "screenshots": return "Screenshots";
             case "logs":     return "Logs";
             case "server":   return "Host Server";
             case "bedrock":  return "Bedrock";
@@ -512,7 +542,7 @@ public final class LauncherGui {
         if (backButton != null) {
             boolean can = !navHistory.isEmpty();
             backButton.setEnabled(can);
-            backButton.setForeground(can ? TEXT : new Color(0x5A5F68));
+            backButton.setForeground(can ? TEXT : new Color(MUTED.getRed(), MUTED.getGreen(), MUTED.getBlue(), 110));
             // when enabled it reads as a pill; when there's nowhere to go, it blends into the bar
             backButton.setContentAreaFilled(can);
             backButton.setBackground(can ? SEL : BG);
@@ -549,6 +579,7 @@ public final class LauncherGui {
         if (card.equals("profiles") || card.equals("home")) profilesTab.refreshProfiles();
         if (card.equals("mods")) contentTab.refreshMods();
         if (card.equals("worlds")) worldsTab.refreshWorlds();
+        if (card.equals("screenshots")) screenshotsTab.refresh();
         if (card.equals("logs")) logsTab.refreshLogs();
         if (card.equals("server")) { if (serversTab.serverCardLayout != null) serversTab.serverCardLayout.show(serversTab.serverCards, "list"); serversTab.refreshServers(); }
         updateBackButton();
@@ -806,7 +837,7 @@ public final class LauncherGui {
 
     JLabel heading(String title, String sub) {
         JLabel l = new JLabel("<html><b style='font-size:20px'>" + title
-                + "</b> &nbsp; <font color='#9AA0AA' style='font-size:13px'>" + sub + "</font></html>");
+                + "</b> &nbsp; <font color='" + hex(MUTED) + "' style='font-size:13px'>" + sub + "</font></html>");
         l.setForeground(TEXT);
         l.setFont(font(DISPLAY_FAMILY, Font.PLAIN, 15));
         l.setAlignmentX(Component.LEFT_ALIGNMENT);

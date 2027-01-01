@@ -357,13 +357,13 @@ final class ProfileWizard {
         form.add(argsField);
 
         // Custom banner image for the profile card
-        form.add(new JLabel("Banner image (optional — shown on the profile card)"));
+        form.add(new JLabel("Banner picture or GIF (optional)"));
         JTextField bannerField = new JTextField(isNew || existing.bannerPath == null ? "" : existing.bannerPath, 16);
         JPanel bannerRow = new JPanel(new BorderLayout(8, 0));
         bannerRow.add(bannerField, BorderLayout.CENTER);
         JButton bannerBrowse = app.smallButton("Browse");
         bannerBrowse.addActionListener(ev -> {
-            File f = app.pickFileNative("Pick a banner image (PNG / JPG / WebP)", "png", "jpg", "jpeg", "gif", "bmp", "webp");
+            File f = app.pickFileNative("Pick a banner (PNG / JPG / WebP / GIF)", "png", "jpg", "jpeg", "gif", "bmp", "webp");
             if (f != null) bannerField.setText(f.getAbsolutePath());
         });
         bannerRow.add(bannerBrowse, BorderLayout.EAST);
@@ -392,7 +392,7 @@ final class ProfileWizard {
 
         String javaPath = javaField.getText().trim();
         String bannerPath = bannerField.getText().trim();
-        app.bannerCache.remove(bannerPath); app.bannerMisses.remove(bannerPath);   // force a fresh load if the image changed
+        app.profilesTab.forgetBanner(bannerPath);   // force a fresh load if the image changed
         if (isNew) {
             Config.Profile p = new Config.Profile(name, version, loader, ramMb);
             p.javaPath = javaPath;

@@ -32,6 +32,7 @@ public final class Config {
     public java.util.Map<String, String> javaByVersion = new java.util.HashMap<>(); // per-MC-version Java path
     public String accentColor = "";        // theme accent hex e.g. "EF4444"; empty = default red
     public String theme = "default";       // "default" or "pixel" (Pixel-Art font theme)
+    public String colorTheme = "";         // one of Theme.themeNames(); empty = Reality red
     public String menuBackground = "";     // optional image painted behind the Home / main-menu screen
     public boolean minimizeOnPlay = false; // minimize the launcher window when a game starts
     public boolean backupWorlds = true;    // zip worlds after playing (last 3 of each)

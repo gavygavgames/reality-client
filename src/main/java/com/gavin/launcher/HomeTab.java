@@ -31,13 +31,13 @@ final class HomeTab {
         JPanel root = new JPanel(new BorderLayout(0, 12)) {
             @Override protected void paintComponent(Graphics g) {
                 super.paintComponent(g);
-                java.awt.image.BufferedImage bg = app.profilesTab.bannerFor(app.config.menuBackground);
+                java.awt.image.BufferedImage bg = app.profilesTab.stillImage(app.config.menuBackground);
                 if (bg != null) {
                     Graphics2D g2 = (Graphics2D) g.create();
                     double scl = Math.max(getWidth() / (double) bg.getWidth(), getHeight() / (double) bg.getHeight());
                     int bw = (int) (bg.getWidth() * scl), bh = (int) (bg.getHeight() * scl);
                     g2.drawImage(bg, (getWidth() - bw) / 2, (getHeight() - bh) / 2, bw, bh, null);
-                    g2.setColor(new Color(0x14, 0x16, 0x1C, 175));   // dark scrim so cards/text stay readable
+                    g2.setColor(new Color(BG.getRed(), BG.getGreen(), BG.getBlue(), 175));   // dark scrim so cards/text stay readable
                     g2.fillRect(0, 0, getWidth(), getHeight());
                     g2.dispose();
                 }
@@ -47,7 +47,7 @@ final class HomeTab {
         homeRoot = root;
 
         // ---- account hero (avatar + username + account switcher) ----
-        GradientPanel hero = new GradientPanel(new Color(0x9A1F3F), new Color(0x3D1E7A));
+        GradientPanel hero = new GradientPanel(HERO1, HERO2);
         hero.setLayout(new BorderLayout(16, 0));
         hero.setBorder(new EmptyBorder(14, 18, 14, 18));
         hero.setPreferredSize(new Dimension(10, 134));

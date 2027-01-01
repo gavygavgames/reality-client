@@ -26,7 +26,7 @@ final class NavButton extends JButton {
         setAlignmentX(Component.LEFT_ALIGNMENT);
     }
     void setNavIcon(GlyphIcon icon, Color color) { this.navIcon = icon; this.navColor = color; setIcon(icon); }
-    void setActive(boolean a) { active = a; setForeground(a ? Color.WHITE : MUTED); repaint(); }
+    void setActive(boolean a) { active = a; setForeground(a ? TEXT : MUTED); repaint(); }
     private static Color fade(Color c, int a) { return new Color(c.getRed(), c.getGreen(), c.getBlue(), a); }
     @Override protected void paintComponent(Graphics g) {
         Graphics2D g2 = (Graphics2D) g.create();

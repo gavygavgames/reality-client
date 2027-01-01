@@ -27,7 +27,7 @@ final class ToggleSwitch extends JComponent {
         g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         int w = getWidth(), h = getHeight();
         int pillH = h - 6, pillY = (h - pillH) / 2;           // vertically centered track
-        g2.setColor(on ? GREEN_DK : new Color(0x4A4F59));
+        g2.setColor(on ? GREEN_DK : light ? new Color(0xA9B1BE) : new Color(0x4A4F59));
         g2.fillRoundRect(0, pillY, w, pillH, pillH, pillH);
         g2.setColor(Color.WHITE);
         int knob = pillH - 4, ky = pillY + 2;                 // knob centered on the track

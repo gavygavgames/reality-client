@@ -329,9 +329,9 @@ final class ContentTab {
         styleCatBar();
         boolean fabric = "fabric".equalsIgnoreCase(p.loader);
         contentHeading.setText("<html><b style='font-size:20px'>Content</b> &nbsp; "
-                + "<font color='#9AA0AA' style='font-size:13px'>" + p.name + " · " + p.loader
+                + "<font color='" + hex(MUTED) + "' style='font-size:13px'>" + p.name + " · " + p.loader
                 + (fabric ? "" : " (switch loader to Fabric for mods to load)") + "</font><br>"
-                + "<font color='#9AA0AA' style='font-size:12px'>Mods are just for this profile. "
+                + "<font color='" + hex(MUTED) + "' style='font-size:12px'>Mods are just for this profile. "
                 + "Resource packs, shaders, schematics and screenshots are shared by all your profiles.</font></html>");
         // Scan the mod jars OFF the UI thread — reading dozens of jars (fabric.mod.json + icons)
         // on the EDT froze the launcher, badly so while a game was hammering the disk.

@@ -9,6 +9,8 @@ import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 
+import static com.gavin.launcher.Theme.*;
+
 /** Groups of mods ("PvP", "Building", your own) that are turned on or off together. */
 final class ModGroups {
     final LauncherGui app;
@@ -60,7 +62,7 @@ final class ModGroups {
             JPanel row = new JPanel(new BorderLayout(10, 0));
             row.setBorder(new EmptyBorder(8, 10, 8, 10));
             row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 60));
-            row.add(new JLabel("<html><b>" + ModrinthBrowser.htmlEsc(name) + "</b><br><font color='#9AA0AA'>"
+            row.add(new JLabel("<html><b>" + ModrinthBrowser.htmlEsc(name) + "</b><br><font color='" + hex(MUTED) + "'>"
                     + (here.isEmpty() ? "None of its mods are in this profile" : on + " of " + here.size() + " on") + "</font></html>"), BorderLayout.CENTER);
             JPanel east = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 4));
             JButton edit = app.iconGhost(new GlyphIcon("settings", 16), "Pick the mods in this group");
