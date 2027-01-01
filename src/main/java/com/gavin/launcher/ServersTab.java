@@ -72,7 +72,7 @@ final class ServersTab {
     }
 
     JComponent buildServerConsole() {
-        JPanel root = new JPanel(new BorderLayout(0, 8));
+        JPanel root = new JPanel(new BorderLayout(10, 8));
         root.setOpaque(false);
 
         JPanel top = new JPanel(new BorderLayout(10, 0));
@@ -80,6 +80,7 @@ final class ServersTab {
         JButton back = app.smallButton("Servers");
         back.setIcon(new GlyphIcon("back", 13));
         back.setIconTextGap(7);
+        back.setPreferredSize(new Dimension(130, 40));
         back.addActionListener(e -> { serverCardLayout.show(serverCards, "list"); refreshServers(); });
         serverTitleLabel = new JLabel("Server");
         serverTitleLabel.setForeground(TEXT);
@@ -94,10 +95,18 @@ final class ServersTab {
         JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
         left.setOpaque(false); left.add(back); left.add(serverTitleLabel);
         JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        right.setOpaque(false); right.add(filesBtn); right.add(serverStartBtn);
+        JButton copyBtn = app.smallButton("Copy address");
+        copyBtn.setToolTipText("Copies what friends type in to join");
+        copyBtn.addActionListener(e -> { Config.Server s = openServer(); if (s != null) manager.copyAddress(s); });
+        right.setOpaque(false); right.add(copyBtn); right.add(filesBtn); right.add(serverStartBtn);
         top.add(left, BorderLayout.WEST);
         top.add(right, BorderLayout.EAST);
-        root.add(top, BorderLayout.NORTH);
+        JPanel head = new JPanel(new BorderLayout(0, 8));
+        head.setOpaque(false);
+        head.add(top, BorderLayout.NORTH);
+        head.add(manager.buttons(), BorderLayout.CENTER);
+        root.add(head, BorderLayout.NORTH);
+        root.add(manager.sidePanel(), BorderLayout.EAST);
 
         serverConsole = new JTextArea();
         serverConsole.setEditable(false);
@@ -121,6 +130,10 @@ final class ServersTab {
         root.add(serverCmd, BorderLayout.SOUTH);
         return root;
     }
+
+    final ServerManager manager = new ServerManager(this);
+
+    Config.Server openServer() { return openServerName == null ? null : findServer(openServerName); }
 
     /** Rebuild the server card list from config.servers. */
     void refreshServers() {
@@ -261,10 +274,11 @@ final class ServersTab {
             try { doc.remove(0, over); } catch (javax.swing.text.BadLocationException ignored) { }
         }
         ta.setCaretPosition(ta.getDocument().getLength());
-        if (line.contains("== Server stopped ==")) {
+        if (line.startsWith("== Server ")) {
             SwingUtilities.invokeLater(() -> {
-                if (serverName.equals(openServerName)) serverStartBtn.setText("Start");
+                if (serverName.equals(openServerName) && !busy(serverName)) serverStartBtn.setText("Start");
                 refreshServers();
+                manager.refresh();
             });
         }
     }
@@ -279,16 +293,38 @@ final class ServersTab {
         return false;
     }
 
-    void startServer(Config.Server s) {
+    private static final int TRIES = 3;
+    private static final long STEADY_MS = 10 * 60_000L;       // after running this long, old crashes don't count any more
+    private final java.util.Map<String, Integer> crashes = new java.util.HashMap<>();
+
+    void startServer(Config.Server s) { crashes.remove(s.name); launchServer(s); }
+
+    /** Starts a crashed server again, up to 3 times in a row. */
+    void ended(Config.Server s, ServerHost host, boolean crashed) {
+        if (!crashed || !s.autoRestart || findServer(s.name) != s || busy(s.name)) return;
+        if (System.currentTimeMillis() - host.startedAt > STEADY_MS) crashes.remove(s.name);
+        int n = crashes.merge(s.name, 1, Integer::sum);
+        if (n > TRIES) {
+            appendToLog(s.name, "It keeps crashing, so it stays off.");
+            app.info("\"" + s.name + "\" keeps crashing, so it stays off.\nIts console shows what went wrong.");
+            return;
+        }
+        appendToLog(s.name, "Starting it again (try " + n + " of " + TRIES + ")…");
+        launchServer(s);
+    }
+
+    private void launchServer(Config.Server s) {
         if (!ensureEula()) return;
         if (busy(s.name)) { openServerConsole(s); return; }
         ServerHost host = new ServerHost();
         host.markStarting();
         serverHosts.put(s.name, host);
-        logFor(s.name).setText("");
+        boolean again = crashes.containsKey(s.name);
         Path dir = serverDir(s);
-        openServerConsole(s);
-        serverStartBtn.setText("Stop");
+        if (s.backups) host.backUpInto(WorldBackups.serverFolder(s));
+        host.onEnd = crashed -> SwingUtilities.invokeLater(() -> ended(s, host, crashed));
+        if (!again) { logFor(s.name).setText(""); openServerConsole(s); }
+        if (s.name.equals(openServerName)) serverStartBtn.setText("Stop");
         new Thread(() -> {
             try {
                 host.start(s.version, s.loader, s.ramMb, s.port, s.bindIp, s.tunnel, dir,
@@ -331,6 +367,7 @@ final class ServersTab {
         boolean running = busy(s.name);
         serverStartBtn.setText(running ? "Stop" : "Start");
         serverCardLayout.show(serverCards, "console");
+        manager.refresh();
     }
 
     Config.Server findServer(String name) {
@@ -345,8 +382,9 @@ final class ServersTab {
         boolean isNew = existing == null;
         if (!isNew && busy(existing.name)) { app.info("Stop \"" + existing.name + "\" before editing it."); return; }
         JTextField nameF = new JTextField(isNew ? "" : existing.name, 18);
-        JComboBox<String> verF = new JComboBox<>(new String[]{"26.3"});
-        verF.setEnabled(false);   // Reality Client only hosts 26.3 servers
+        JComboBox<String> verF = new JComboBox<>(new String[]{"26.3", "26.2", "26.1.2"});
+        if (!isNew) verF.setSelectedItem(existing.version);
+        JCheckBox againF = new JCheckBox("Start it again if it crashes (" + TRIES + " tries)", isNew || existing.autoRestart);
         JComboBox<String> loadF = new JComboBox<>(new String[]{"fabric", "vanilla"});
         int startGb = isNew ? 4 : Math.max(1, existing.ramMb / 1024);
         JSlider ramF = LauncherGui.ramSlider(startGb);
@@ -359,7 +397,7 @@ final class ServersTab {
 
         JPanel form = new JPanel(new GridLayout(0, 1, 0, 6));
         form.add(new JLabel("Server name")); form.add(nameF);
-        form.add(new JLabel("Version (servers run 26.3 only)")); form.add(verF);
+        form.add(new JLabel("Version (the [Reality] tag only works on 26.3)")); form.add(verF);
         form.add(new JLabel("Loader (fabric supports mods)")); form.add(loadF);
         JPanel ramRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
         ramRow.add(new JLabel("RAM")); ramRow.add(ramF); ramRow.add(ramL);
@@ -367,6 +405,7 @@ final class ServersTab {
         form.add(new JLabel("Port")); form.add(portF);
         form.add(new JLabel("Bind IP (blank = all networks — the usual choice)")); form.add(ipF);
         form.add(tunnelF);
+        form.add(againF);
 
         if (isNew) {
             int r = JOptionPane.showConfirmDialog(app.frame, form, "Create Server",
@@ -391,7 +430,7 @@ final class ServersTab {
         }
         String nm = nameF.getText().trim();
         if (nm.isEmpty()) { app.info("Give the server a name."); return; }
-        String ver = "26.3";   // servers are always 26.3
+        String ver = String.valueOf(verF.getSelectedItem());
         String loader = String.valueOf(loadF.getSelectedItem());
         int ram = ramF.getValue() * 1024;
         int port = 25565;
@@ -400,15 +439,19 @@ final class ServersTab {
         String bindIp = ipF.getText().trim();
         Config.Server sameName = findServer(nm);
         if (sameName != null && sameName != existing) { app.info("A server named \"" + nm + "\" already exists."); return; }
+        if (!isNew && !ver.equals(existing.version)) {
+            String warn = WorldInfo.versionWarning(ServerProps.world(serverDir(existing)), ver);
+            if (!warn.isEmpty() && !app.confirm("Change " + existing.name + " to Minecraft " + ver + "?" + warn)) return;
+        }
         if (isNew) {
             Config.Server ns = new Config.Server(nm, ver, loader, ram);
-            ns.port = port; ns.bindIp = bindIp; ns.tunnel = tunnelF.isSelected();
+            ns.port = port; ns.bindIp = bindIp; ns.tunnel = tunnelF.isSelected(); ns.autoRestart = againF.isSelected();
             ns.folder = app.config.freeServerFolder(nm);
             app.config.servers.add(ns);
         } else {
             if (!nm.equals(existing.name)) { serverHosts.remove(existing.name); serverLogs.remove(existing.name); }
             existing.name = nm; existing.version = ver; existing.loader = loader; existing.ramMb = ram;
-            existing.port = port; existing.bindIp = bindIp; existing.tunnel = tunnelF.isSelected();
+            existing.port = port; existing.bindIp = bindIp; existing.tunnel = tunnelF.isSelected(); existing.autoRestart = againF.isSelected();
         }
         app.config.save();
         refreshServers();

@@ -136,8 +136,68 @@ final class WorldsTab {
         }, "world-backup").start();
     }
 
+    private void toProfile(Path world, boolean move) {
+        Config.Profile here = app.config.selected();
+        Config.Profile to = pickProfile(here, move ? "Move the world to" : "Copy the world to");
+        if (to == null) return;
+        if (app.profilesRunning.contains(here.name) || app.profilesRunning.contains(to.name)) { app.info("Close Minecraft first."); return; }
+        String name = world.getFileName().toString();
+        if (!app.confirm((move ? "Move \"" : "Copy \"") + name + "\" to " + to.name + "?" + WorldInfo.versionWarning(world, to.version))) return;
+        Path target = WorldInfo.free(LauncherGui.ROOT.resolve(to.gameDir).resolve("saves"), name);
+        work("copy-world", () -> {
+            WorldInfo.copy(world, target);
+            if (move) Trash.move(world);
+            return "\"" + name + "\" is in " + to.name + " now." + (move ? " The old one is in the Recycle Bin." : "");
+        });
+    }
+
+    Config.Profile pickProfile(Config.Profile not, String question) {
+        List<Config.Profile> others = app.config.profiles.stream().filter(p -> p != not).toList();
+        if (others.isEmpty()) { app.info("You need another profile for this."); return null; }
+        int i = pick(others.stream().map(p -> p.name + "  (" + p.version + ")").toArray(String[]::new), question);
+        return i < 0 ? null : others.get(i);
+    }
+
+    private int pick(String[] choices, String question) {
+        JComboBox<String> box = new JComboBox<>(choices);
+        JPanel form = new JPanel(new GridLayout(0, 1, 0, 6));
+        form.add(new JLabel(question));
+        form.add(box);
+        Object[] options = {"Next", "Cancel"};
+        JOptionPane pane = new JOptionPane(form, JOptionPane.PLAIN_MESSAGE, JOptionPane.DEFAULT_OPTION, null, options, options[0]);
+        app.showTop(pane, "World");
+        return options[0].equals(pane.getValue()) ? box.getSelectedIndex() : -1;
+    }
+
+    private void toServer(Path world) {
+        List<Config.Server> servers = app.config.servers;
+        if (servers.isEmpty()) { app.info("Make a server first, on the Server page."); return; }
+        int i = pick(servers.stream().map(s -> s.name + "  (" + s.version + ")").toArray(String[]::new), "Which server gets a copy of this world?");
+        if (i < 0) return;
+        Config.Server s = servers.get(i);
+        if (app.serversTab.busy(s.name)) { app.info("Stop \"" + s.name + "\" first."); return; }
+        if (!app.confirm("Use a copy of \"" + world.getFileName() + "\" on " + s.name + "?\nThe world the server has now is kept in its folder."
+                + WorldInfo.versionWarning(world, s.version))) return;
+        work("world-to-server", () -> {
+            WorldInfo.giveToServer(world, app.serversTab.serverDir(s));
+            return s.name + " uses a copy of that world now.";
+        });
+    }
+
+    interface Work { String run() throws Exception; }
+
+    /** Runs something slow in the background and says how it went. */
+    void work(String name, Work w) {
+        new Thread(() -> {
+            String msg;
+            try { msg = w.run(); } catch (Exception ex) { msg = "That didn't work: " + ex.getMessage() + "."; }
+            String done = msg;
+            SwingUtilities.invokeLater(() -> { refreshWorlds(); app.info(done); });
+        }, name).start();
+    }
+
     /** When the world in this backup was last played. */
-    private static String backupTime(Path zip) {
+    static String backupTime(Path zip) {
         return new java.text.SimpleDateFormat("MMM d, h:mm a").format(new java.util.Date(LauncherGui.modMs(zip)));
     }
 
@@ -154,6 +214,10 @@ final class WorldsTab {
         String initial = name.isBlank() ? "W" : name.substring(0, 1).toUpperCase();
         JLabel tile = new JLabel(new ImageIcon(app.makeLetterTile(initial, 40, GREEN_DK)));
         tile.setPreferredSize(new Dimension(44, 44));
+        try {
+            java.awt.image.BufferedImage icon = javax.imageio.ImageIO.read(world.resolve("icon.png").toFile());
+            if (icon != null) tile.setIcon(new ImageIcon(Gif.scaled(icon, 44, 44)));
+        } catch (Exception noPicture) { }
         cardP.add(tile, BorderLayout.WEST);
 
         JPanel txt = new JPanel();
@@ -170,8 +234,13 @@ final class WorldsTab {
         // dirSize walks the whole world recursively — do it off the UI thread so big
         // worlds don't freeze the Worlds tab, then fill in the size when ready.
         new Thread(() -> {
+            WorldInfo info = WorldInfo.of(world);
+            String about = (info.mode().isEmpty() ? "" : info.mode() + "  ·  ") + (info.version().isEmpty() ? "" : info.version() + "  ·  ");
             String size = LauncherGui.humanSize(LauncherGui.dirSize(world));
-            SwingUtilities.invokeLater(() -> meta.setText("Last played " + played + "  ·  " + size));
+            SwingUtilities.invokeLater(() -> {
+                if (!info.name().isBlank() && !info.name().equals(name)) nameL.setText(info.name() + "  (" + name + ")");
+                meta.setText(about + "Last played " + played + "  ·  " + size);
+            });
         }, "world-size").start();
         txt.add(nameL); txt.add(Box.createVerticalStrut(2)); txt.add(meta);
         cardP.add(txt, BorderLayout.CENTER);
@@ -182,6 +251,14 @@ final class WorldsTab {
         });
         JButton backups = app.smallButton("Backups");
         backups.addActionListener(e -> backupsDialog(name));
+        JButton more = app.smallButton("More");
+        more.addActionListener(e -> {
+            JPopupMenu menu = new JPopupMenu();
+            menu.add("Copy to another profile…").addActionListener(x -> toProfile(world, false));
+            menu.add("Move to another profile…").addActionListener(x -> toProfile(world, true));
+            menu.add("Use a copy on a server…").addActionListener(x -> toServer(world));
+            menu.show(more, 0, more.getHeight() + 2);
+        });
         JButton delete = app.smallButton("Delete");
         delete.addActionListener(e -> {
             int r = JOptionPane.showConfirmDialog(app.frame,
@@ -192,7 +269,7 @@ final class WorldsTab {
             refreshWorlds();
         });
         JPanel btns = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        btns.setOpaque(false); btns.add(open); btns.add(backups); btns.add(delete);
+        btns.setOpaque(false); btns.add(open); btns.add(backups); btns.add(more); btns.add(delete);
         cardP.add(btns, BorderLayout.EAST);
         return cardP;
     }

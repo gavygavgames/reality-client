@@ -33,8 +33,10 @@ final class ModrinthBrowser {
         Type(String label, String id, String folder, String... categories) { this.label = label; this.id = id; this.folder = folder; this.categories = categories; }
     }
 
-    void browse(Type start) {
-        Config.Profile p = app.config.selected();
+    void browse(Type start) { browse(start, app.config.selected(), false); }
+
+    /** With forServer, only mods, and only ones that work on servers. */
+    void browse(Type start, Config.Profile p, boolean forServer) {
         JDialog d = new JDialog(app.frame, "Browse Modrinth — " + p.name + " (" + p.version + ")", true);
         d.setSize(940, 640);
         d.setLocationRelativeTo(app.frame);
@@ -124,7 +126,7 @@ final class ModrinthBrowser {
         }
         filters.revalidate();
         filters.repaint();
-        if (type[0] != Type.MOD) return;
+        if (type[0] != Type.MOD || forServer) return;
         filters.add(Box.createVerticalStrut(12));
         filters.add(filterHeader("Environment"));
         ButtonGroup envGrp = new ButtonGroup();
@@ -141,14 +143,14 @@ final class ModrinthBrowser {
         Runnable pickType = () -> {
             for (int i = 0; i < typeTabs.size(); i++) ((RoundButton) typeTabs.get(i)).setBase(Type.values()[i] == type[0] ? ACCENT : FIELD);
             fromFile.setVisible(type[0] == Type.MODPACK);
-            category[0] = ""; environment[0] = ""; offset[0] = 0;
+            category[0] = ""; environment[0] = forServer ? "server" : ""; offset[0] = 0;
             buildFilters.run();
         };
         for (Type t : Type.values()) {
             JButton b = app.smallButton(t.label);
             b.addActionListener(e -> { type[0] = t; pickType.run(); doSearch[0].run(); });
             typeTabs.add(b);
-            types.add(b);
+            if (!forServer) types.add(b);
         }
         types.add(fromFile);
         pickType.run();

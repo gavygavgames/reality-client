@@ -17,6 +17,7 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /**
@@ -40,6 +41,101 @@ public final class ServerHost {
         }, "server-shutdown"));
     }
 
+    ServerHost() { }
+    /** Only for backing up a server that isn't running. */
+    ServerHost(Path dir) { this.dir = dir; }
+
+    // what the server is doing now, read from its console
+    final java.util.Set<String> players = new java.util.concurrent.ConcurrentSkipListSet<>(String.CASE_INSENSITIVE_ORDER);
+    volatile boolean ready;                  // finished starting
+    volatile double msPerTick = -1;          // -1 = not known yet
+    volatile String publicAddress = "";      // the tunnel's address, once it says so
+    volatile long startedAt;
+    /** Told when the server has ended, with whether that was a crash. */
+    interface End { void ended(boolean crashed); }
+    volatile End onEnd = crashed -> { };
+    private Path backupDir;                  // null = no automatic backups
+    private volatile boolean finishing;      // ended, but its last backup isn't done
+    private volatile Thread console;
+    private volatile long askedTicks;
+    private volatile java.util.concurrent.CountDownLatch saved = new java.util.concurrent.CountDownLatch(1);
+
+    static final int KEEP_BACKUPS = 5, BACKUP_HOURS = 6;
+    private static final Pattern LINE = Pattern.compile("^\\[[^\\]]*] \\[Server thread/INFO](?: \\([^)]*\\))?: (?:System chat: )?(.*)$");
+    private static final Pattern JOINED = Pattern.compile("(\\.?\\w{1,16}) (joined|left) the game");
+    private static final Pattern TICK = Pattern.compile("Average time per tick: ([\\d.,]+) ?ms.*");
+    private static final Pattern TUNNEL = Pattern.compile("\\b((?:[\\w-]+\\.)+(?:playit\\.gg|ply\\.gg|joinmc\\.link|playit\\.plus)(?::\\d+)?)(?![\\w/.-])");
+
+    /** Notices joins, saves and speed in a console line. False = an answer to our own question, not for the console. */
+    boolean notice(String line) {
+        boolean asked = System.currentTimeMillis() - askedTicks < 4000;
+        var t = TICK.matcher(line);        // 26.3 prints this part on a line of its own
+        if (asked && t.matches()) return speed(t.group(1));
+        var m = LINE.matcher(line);
+        if (!m.matches()) return true;
+        String said = m.group(1);
+        var j = JOINED.matcher(said);
+        if (j.matches()) { if (j.group(2).equals("joined")) players.add(j.group(1)); else players.remove(j.group(1)); }
+        if (said.startsWith("Done (")) ready = true;
+        if (said.startsWith("Saved the game")) saved.countDown();
+        if (!asked) return true;
+        t = TICK.matcher(said);
+        if (t.matches()) return speed(t.group(1));
+        return !said.startsWith("The game is running normally") && !said.startsWith("Target tick rate") && !said.startsWith("Percentiles:");
+    }
+
+    private boolean speed(String ms) { msPerTick = Double.parseDouble(ms.replace(',', '.')); return false; }
+
+    static String tunnelAddress(String line) {
+        var a = TUNNEL.matcher(line);
+        return a.find() ? a.group(1) : "";
+    }
+
+    /** Asks how long a tick takes; the answer ends up in {@link #msPerTick}. */
+    void askSpeed() {
+        if (!isRunning() || !ready) return;
+        askedTicks = System.currentTimeMillis();
+        send("tick query");
+    }
+
+    /** Ticks per second from the time one tick takes; 20 is full speed. */
+    static double ticksPerSecond(double ms) { return ms <= 50 ? 20 : 1000 / ms; }
+
+    /** How much memory the server uses in MB, or -1. Asks Windows, so not for the UI thread. */
+    long memoryMb() {
+        if (!isRunning()) return -1;
+        try {
+            Process p = new ProcessBuilder("tasklist", "/FI", "PID eq " + proc.pid(), "/FO", "CSV", "/NH").redirectErrorStream(true).start();
+            String[] parts = new String(p.getInputStream().readAllBytes()).trim().split("\",\"");
+            return parts.length < 5 ? -1 : Long.parseLong(parts[4].replaceAll("\\D", "")) / 1024;
+        } catch (Exception e) { return -1; }
+    }
+
+    void backUpInto(Path folder) { backupDir = folder; }
+
+    /** Backs up the world if it changed. A running server saves first and pauses saving while it is copied. */
+    synchronized String backUp(Path folder) throws Exception {
+        Path world = ServerProps.world(dir);
+        if (!Files.exists(world.resolve("level.dat"))) return "There is no world to back up yet.";
+        boolean live = isRunning();
+        try {
+            if (live) {
+                saved = new java.util.concurrent.CountDownLatch(1);
+                send("save-off");
+                send("save-all flush");
+                if (!saved.await(120, java.util.concurrent.TimeUnit.SECONDS)) throw new java.io.IOException("the server didn't finish saving");
+            }
+            if (!WorldBackups.changedSince(world, WorldBackups.zips(folder))) return "Nothing changed since the last backup.";
+            WorldBackups.zip(world, folder, KEEP_BACKUPS);
+            return "World backed up.";
+        } finally { if (live) send("save-on"); }
+    }
+
+    private void backUpQuietly(Consumer<String> onLine) {
+        try { onLine.accept(backUp(backupDir)); }
+        catch (Exception e) { onLine.accept("(couldn't back up the world: " + e.getMessage() + ")"); }
+    }
+
     private Process proc;
     private Process playit;          // playit.gg tunnel agent, when the server is made public
     private BufferedWriter stdin;
@@ -49,16 +145,9 @@ public final class ServerHost {
 
     public boolean isRunning() { return proc != null && proc.isAlive(); }
     /** Running, or still downloading / getting ready to start. */
-    public boolean isBusy() { return starting || isRunning(); }
+    public boolean isBusy() { return starting || finishing || isRunning(); }
     public void markStarting() { starting = true; }
     public Path dir() { return dir; }
-
-    /** Download (if needed) + start the server in its default per-version folder. */
-    public void start(String version, String loader, int ramMb, Consumer<String> onLine) throws Exception {
-        boolean fab = "fabric".equalsIgnoreCase(loader);
-        start(version, loader, ramMb, 25565, "", false,
-                Path.of("run", "server", (fab ? "fabric-" : "vanilla-") + version), onLine);
-    }
 
     /** Download (if needed) + start the server in a specific folder. Streams console lines to onLine. */
     public void start(String version, String loader, int ramMb, int port, String bindIp, boolean tunnel,
@@ -106,6 +195,8 @@ public final class ServerHost {
         onLine.accept("Starting server…");
         proc = new ProcessBuilder(cmd).directory(dir.toAbsolutePath().toFile())
                 .redirectErrorStream(true).start();
+        startedAt = System.currentTimeMillis();
+        finishing = true;
         stdin = new BufferedWriter(new OutputStreamWriter(proc.getOutputStream(), StandardCharsets.UTF_8));
         synchronized (LIVE) { LIVE.add(this); }
 
@@ -113,13 +204,26 @@ public final class ServerHost {
             try (BufferedReader r = new BufferedReader(
                     new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
                 String line;
-                while ((line = r.readLine()) != null) onLine.accept(line);
+                while ((line = r.readLine()) != null) if (notice(line)) onLine.accept(line);
             } catch (Exception ignored) { }
+            int code = -1;
+            try { code = proc.waitFor(); } catch (InterruptedException ignored) { }
+            players.clear();
+            boolean crashed = code != 0 && !cancelled;
+            if (backupDir != null) backUpQuietly(onLine);
+            try { if (playit != null) playit.destroyForcibly(); } catch (Exception ignored) { }
             synchronized (LIVE) { LIVE.remove(this); }
-            onLine.accept("== Server stopped ==");
+            finishing = false;
+            onLine.accept(crashed ? "== Server crashed (code " + code + ") ==" : "== Server stopped ==");
+            onEnd.ended(crashed);
         }, "server-console");
         t.setDaemon(true);
+        console = t;
         t.start();
+        if (backupDir != null) Thread.ofVirtual().start(() -> {
+            try { while (!proc.waitFor(BACKUP_HOURS, java.util.concurrent.TimeUnit.HOURS)) backUpQuietly(onLine); }
+            catch (InterruptedException ignored) { }
+        });
 
         if (tunnel) startTunnel(port, onLine);
     }
@@ -152,7 +256,10 @@ public final class ServerHost {
                 try (BufferedReader r = new BufferedReader(
                         new InputStreamReader(playit.getInputStream(), StandardCharsets.UTF_8))) {
                     String line;
-                    while ((line = r.readLine()) != null) onLine.accept("[playit] " + line);
+                    while ((line = r.readLine()) != null) {
+                        if (!tunnelAddress(line).isEmpty()) publicAddress = tunnelAddress(line);
+                        onLine.accept("[playit] " + line);
+                    }
                 } catch (Exception ignored) { }
             }, "playit-console");
             pt.setDaemon(true);
@@ -205,7 +312,10 @@ public final class ServerHost {
         Process p = proc;
         if (p == null) return;
         send("stop");
-        try { if (!p.waitFor(90, java.util.concurrent.TimeUnit.SECONDS)) p.destroyForcibly(); }
+        try {
+            if (!p.waitFor(90, java.util.concurrent.TimeUnit.SECONDS)) p.destroyForcibly();
+            if (console != null) console.join();       // until the last backup is done
+        }
         catch (InterruptedException e) { p.destroyForcibly(); }
     }
 
