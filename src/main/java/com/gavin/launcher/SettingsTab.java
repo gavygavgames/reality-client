@@ -17,9 +17,7 @@ final class SettingsTab {
     // ============================================================ SETTINGS tab
 
     JComponent buildSettingsTab() {
-        JPanel root = new JPanel();
-        root.setOpaque(false);
-        root.setLayout(new BoxLayout(root, BoxLayout.Y_AXIS));
+        JPanel root = column();
         root.add(app.heading("Settings", "Saved to run/launcher.json."));
         root.add(Box.createVerticalStrut(12));
 
@@ -211,11 +209,7 @@ final class SettingsTab {
 
         root.add(Box.createVerticalStrut(10));
 
-        JScrollPane sp = new JScrollPane(root);
-        sp.setOpaque(false);
-        sp.getViewport().setOpaque(false);
-        sp.setBorder(null);
-        sp.getVerticalScrollBar().setUnitIncrement(16);
+        JScrollPane sp = scroll(root);
         sp.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
         return sp;
     }

@@ -606,8 +606,7 @@ public final class LauncherGui {
     JComponent badge(String text, Color bg, Color fg) {
         JLabel l = new JLabel(text) {
             @Override protected void paintComponent(Graphics g) {
-                Graphics2D g2 = (Graphics2D) g.create();
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                Graphics2D g2 = smooth(g);
                 g2.setColor(bg);
                 g2.fillRoundRect(0, 0, getWidth(), getHeight(), 10, 10);
                 g2.dispose();
@@ -757,8 +756,7 @@ public final class LauncherGui {
     JPanel roundCard(boolean highlight) {
         JPanel cardP = new JPanel() {
             @Override protected void paintComponent(Graphics g) {
-                Graphics2D g2 = (Graphics2D) g.create();
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                Graphics2D g2 = smooth(g);
                 g2.setColor(PANEL);
                 g2.fillRoundRect(0, 0, getWidth(), getHeight(), 14, 14);
                 if (highlight) {
@@ -837,19 +835,15 @@ public final class LauncherGui {
     JLabel muted(String t) { JLabel l = new JLabel(t); l.setForeground(MUTED); return l; }
 
     JPanel row() {
-        JPanel p = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
-        p.setOpaque(false);
+        JPanel p = clear(new FlowLayout(FlowLayout.LEFT, 8, 4));
         p.setAlignmentX(Component.LEFT_ALIGNMENT);
         p.setMaximumSize(new Dimension(Integer.MAX_VALUE, 42));
         return p;
     }
 
     JLabel heading(String title, String sub) {
-        JLabel l = new JLabel("<html><b style='font-size:20px'>" + title
-                + "</b> &nbsp; <font color='" + hex(MUTED) + "' style='font-size:13px'>" + sub + "</font></html>");
-        l.setForeground(TEXT);
-        l.setFont(font(DISPLAY_FAMILY, Font.PLAIN, 15));
-        l.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JLabel l = label("<html><b style='font-size:20px'>" + title
+                + "</b> &nbsp; <font color='" + hex(MUTED) + "' style='font-size:13px'>" + sub + "</font></html>", TEXT, font(DISPLAY_FAMILY, Font.PLAIN, 15));
         return l;
     }
 

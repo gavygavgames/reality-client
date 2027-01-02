@@ -23,21 +23,17 @@ final class LogsTab {
     // ------------------------------------------------------------- Logs tab
 
     JComponent buildLogsTab() {
-        JPanel root = new JPanel(new BorderLayout(10, 10));
-        root.setOpaque(false);
+        JPanel root = clear(new BorderLayout(10, 10));
         logHeading = app.heading("Logs", "Game logs for the active profile.");
 
-        JPanel controls = new JPanel(new BorderLayout(10, 0));
-        controls.setOpaque(false);
+        JPanel controls = clear(new BorderLayout(10, 0));
         controls.setBorder(new EmptyBorder(10, 0, 4, 0));
-        JPanel lleft = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        lleft.setOpaque(false);
+        JPanel lleft = clear(new FlowLayout(FlowLayout.LEFT, 8, 0));
         lleft.add(app.muted("Profile"));
         app.logProfileBox = app.makeProfileBox(this::refreshLogs);
         lleft.add(app.logProfileBox);
         controls.add(lleft, BorderLayout.WEST);
-        JPanel toolbar = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        toolbar.setOpaque(false);
+        JPanel toolbar = clear(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         JButton open = app.smallButton("Open folder");
         JButton refreshB = app.smallButton("Refresh");
         open.addActionListener(e -> app.openSub("logs"));
@@ -45,15 +41,12 @@ final class LogsTab {
         toolbar.add(open); toolbar.add(refreshB);
         controls.add(toolbar, BorderLayout.EAST);
 
-        JPanel north = new JPanel(new BorderLayout());
-        north.setOpaque(false);
+        JPanel north = clear(new BorderLayout());
         north.add(logHeading, BorderLayout.NORTH);
         north.add(controls, BorderLayout.SOUTH);
         root.add(north, BorderLayout.NORTH);
 
-        logListHost = new JPanel();
-        logListHost.setOpaque(false);
-        logListHost.setLayout(new BoxLayout(logListHost, BoxLayout.Y_AXIS));
+        logListHost = column();
         JScrollPane listScroll = new JScrollPane(logListHost);
         listScroll.setBorder(BorderFactory.createLineBorder(LINE));
         listScroll.getViewport().setBackground(PANEL);
@@ -121,16 +114,9 @@ final class LogsTab {
         card.setAlignmentX(Component.LEFT_ALIGNMENT);
         card.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
 
-        JPanel txt = new JPanel();
-        txt.setOpaque(false);
-        txt.setLayout(new BoxLayout(txt, BoxLayout.Y_AXIS));
-        JLabel name = new JLabel(f.getFileName().toString());
-        name.setForeground(TEXT);
-        name.setFont(font(UI_FAMILY, Font.BOLD, 13));
-        name.setAlignmentX(Component.LEFT_ALIGNMENT);
-        JLabel size = app.muted(LauncherGui.humanSize(LauncherGui.dirSize(f)));
-        size.setFont(font(UI_FAMILY, Font.PLAIN, 11));
-        size.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JPanel txt = column();
+        JLabel name = label(f.getFileName().toString(), TEXT, font(UI_FAMILY, Font.BOLD, 13));
+        JLabel size = label(LauncherGui.humanSize(LauncherGui.dirSize(f)), MUTED, font(UI_FAMILY, Font.PLAIN, 11));
         txt.add(name); txt.add(size);
         card.add(txt, BorderLayout.CENTER);
 
@@ -140,8 +126,7 @@ final class LogsTab {
             public void mouseExited(java.awt.event.MouseEvent e) { card.setBackground(SEL); }
         });
 
-        JPanel wrap = new JPanel(new BorderLayout());
-        wrap.setOpaque(false);
+        JPanel wrap = clear(new BorderLayout());
         wrap.setBorder(new EmptyBorder(3, 3, 3, 3));
         wrap.add(card, BorderLayout.CENTER);
         wrap.setMaximumSize(new Dimension(Integer.MAX_VALUE, 60));

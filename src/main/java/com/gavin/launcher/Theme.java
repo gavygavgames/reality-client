@@ -110,4 +110,46 @@ final class Theme {
         put("Cyan",        0x06B6D4);
         put("Pink",        0xEC4899);
     }};
+
+    // ---- small building blocks every screen is made of ----
+
+    /** A copy of this pen that draws without jagged edges. Dispose it after. */
+    static Graphics2D smooth(Graphics g) {
+        Graphics2D g2 = (Graphics2D) g.create();
+        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        return g2;
+    }
+
+    /** Text that lines up on the left. */
+    static JLabel label(String text, Color color, Font font) {
+        JLabel l = new JLabel(text);
+        l.setForeground(color);
+        l.setFont(font);
+        l.setAlignmentX(Component.LEFT_ALIGNMENT);
+        return l;
+    }
+
+    /** A see-through panel. */
+    static JPanel clear(LayoutManager layout) {
+        JPanel p = new JPanel(layout);
+        p.setOpaque(false);
+        return p;
+    }
+
+    /** A see-through panel that puts things under each other. */
+    static JPanel column() {
+        JPanel p = clear(null);
+        p.setLayout(new BoxLayout(p, BoxLayout.Y_AXIS));
+        return p;
+    }
+
+    /** A see-through scroll area without a border. */
+    static JScrollPane scroll(JComponent inside) {
+        JScrollPane sc = new JScrollPane(inside);
+        sc.setOpaque(false);
+        sc.getViewport().setOpaque(false);
+        sc.setBorder(null);
+        sc.getVerticalScrollBar().setUnitIncrement(16);
+        return sc;
+    }
 }

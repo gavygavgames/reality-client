@@ -23,8 +23,7 @@ final class ToggleSwitch extends JComponent {
         });
     }
     @Override protected void paintComponent(Graphics g) {
-        Graphics2D g2 = (Graphics2D) g.create();
-        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        Graphics2D g2 = smooth(g);
         int w = getWidth(), h = getHeight();
         int pillH = h - 6, pillY = (h - pillH) / 2;           // vertically centered track
         g2.setColor(on ? GREEN_DK : light ? new Color(0xA9B1BE) : new Color(0x4A4F59));

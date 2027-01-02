@@ -29,16 +29,13 @@ final class ProfilesTab {
     // =========================================================== PROFILES tab
 
     JComponent buildProfilesTab() {
-        JPanel root = new JPanel(new BorderLayout(10, 10));
-        root.setOpaque(false);
+        JPanel root = clear(new BorderLayout(10, 10));
 
-        JPanel top = new JPanel();
-        top.setOpaque(false);
-        top.setLayout(new BoxLayout(top, BoxLayout.Y_AXIS));
+
+        JPanel top = column();
 
         // heading row with a green "New profile" on the right
-        JPanel headRow = new JPanel(new BorderLayout());
-        headRow.setOpaque(false);
+        JPanel headRow = clear(new BorderLayout());
         headRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, 44));
         headRow.add(app.heading("Profiles", "Pick a profile and hit Play. Drag cards to reorder them."), BorderLayout.WEST);
         RoundButton newProf = new RoundButton("+ New profile", GREEN);
@@ -46,8 +43,7 @@ final class ProfilesTab {
         newProf.setFont(font(DISPLAY_FAMILY, Font.BOLD, 14));
         newProf.setPreferredSize(new Dimension(150, 38));
         newProf.addActionListener(e -> app.profileWizard.newProfileWizard());
-        JPanel newWrap = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
-        newWrap.setOpaque(false);
+        JPanel newWrap = clear(new FlowLayout(FlowLayout.RIGHT, 0, 0));
         JButton modpack = app.smallButton("+ Modpack");
         modpack.setToolTipText("Install a modpack from Modrinth as a new profile");
         modpack.addActionListener(e -> app.modrinthBrowser.browse(ModrinthBrowser.Type.MODPACK));
@@ -73,18 +69,12 @@ final class ProfilesTab {
         top.add(buildProfileCatBar());
         root.add(top, BorderLayout.NORTH);
 
-        profileCardHost = new JPanel(new WrapLayout(FlowLayout.LEFT, 12, 12));
-        profileCardHost.setOpaque(false);
-        JScrollPane sc = new JScrollPane(profileCardHost);
-        sc.setOpaque(false);
-        sc.getViewport().setOpaque(false);
-        sc.setBorder(null);
-        sc.getVerticalScrollBar().setUnitIncrement(16);
+        profileCardHost = clear(new WrapLayout(FlowLayout.LEFT, 12, 12));
+        JScrollPane sc = scroll(profileCardHost);
         sc.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
         root.add(sc, BorderLayout.CENTER);
 
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        buttons.setOpaque(false);
+        JPanel buttons = clear(new FlowLayout(FlowLayout.LEFT, 8, 0));
         JButton edit = app.smallButton("Edit");
         JButton dup = app.smallButton("Duplicate");
         JButton del = app.smallButton("Delete");
@@ -405,8 +395,7 @@ final class ProfilesTab {
 
         JPanel cardP = new JPanel(new BorderLayout(14, 0)) {
             @Override protected void paintComponent(Graphics g) {
-                Graphics2D g2 = (Graphics2D) g.create();
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                Graphics2D g2 = smooth(g);
                 g2.setColor(sel ? SEL : (hov[0] ? SELHOVER : PANEL));
                 g2.fillRoundRect(0, 0, getWidth(), getHeight(), 14, 14);
                 // custom banner image (cover-fit, clipped to the rounded card) + dark overlay for text
@@ -449,8 +438,7 @@ final class ProfilesTab {
         final String initial = p.name.isBlank() ? "?" : p.name.substring(0, 1).toUpperCase();
         JComponent tile = new JComponent() {
             @Override protected void paintComponent(Graphics g) {
-                Graphics2D g2 = (Graphics2D) g.create();
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                Graphics2D g2 = smooth(g);
                 g2.setPaint(new GradientPaint(0, 0, colorOf(p).brighter(), 0, getHeight(), colorOf(p).darker()));
                 g2.fillRoundRect(0, 0, getWidth(), getHeight(), 12, 12);
                 g2.setColor(Color.WHITE);
@@ -464,13 +452,8 @@ final class ProfilesTab {
         tile.setPreferredSize(new Dimension(50, 50));
         cardP.add(tile, BorderLayout.WEST);
 
-        JPanel txt = new JPanel();
-        txt.setOpaque(false);
-        txt.setLayout(new BoxLayout(txt, BoxLayout.Y_AXIS));
-        JLabel name = new JLabel(p.name);
-        name.setForeground(TEXT);
-        name.setFont(font(DISPLAY_FAMILY, Font.BOLD, 17));
-        name.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JPanel txt = column();
+        JLabel name = label(p.name, TEXT, font(DISPLAY_FAMILY, Font.BOLD, 17));
         String loaderWord = "fabric".equalsIgnoreCase(p.loader) ? "Fabric" : "Vanilla";
         JLabel meta = new JLabel("<html><font color='" + hex(ACCENT) + "'>" + loaderWord + "</font> "
                 + p.version + "  ·  " + (p.ramMb / 1024) + " GB"
@@ -483,8 +466,7 @@ final class ProfilesTab {
         cardP.add(txt, BorderLayout.CENTER);
 
         // right side: Launch or Stop, plus a gear (edit)
-        JPanel east = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        east.setOpaque(false);
+        JPanel east = clear(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         if (running) {
             RoundButton stop = new RoundButton("Stop", STOP_RED);
             stop.setForeground(Color.WHITE);
@@ -532,8 +514,7 @@ final class ProfilesTab {
 
         JPanel card = new JPanel(new BorderLayout()) {
             @Override protected void paintComponent(Graphics g) {
-                Graphics2D g2 = (Graphics2D) g.create();
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                Graphics2D g2 = smooth(g);
                 g2.setColor(hov[0] ? SELHOVER : PANEL);
                 g2.fillRoundRect(0, 0, getWidth(), getHeight(), R, R);
                 if (dropOn == p) { g2.setStroke(new BasicStroke(3f)); g2.setColor(TEXT);
@@ -552,8 +533,7 @@ final class ProfilesTab {
         // banner (rounded top corners, square bottom)
         JComponent banner = new JComponent() {
             @Override protected void paintComponent(Graphics g) {
-                Graphics2D g2 = (Graphics2D) g.create();
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                Graphics2D g2 = smooth(g);
                 g2.clip(new java.awt.geom.RoundRectangle2D.Float(0, 0, getWidth(), getHeight() + R, R, R));
                 java.awt.image.BufferedImage img = bannerFor(p.bannerPath);
                 if (img != null) {
@@ -583,21 +563,13 @@ final class ProfilesTab {
         card.add(banner, BorderLayout.NORTH);
 
         // body
-        JPanel body = new JPanel();
-        body.setOpaque(false);
-        body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
+        JPanel body = column();
         body.setBorder(new EmptyBorder(8, 12, 10, 12));
 
-        JLabel name = new JLabel(p.name);
-        name.setForeground(TEXT);
-        name.setFont(font(DISPLAY_FAMILY, Font.BOLD, 16));
-        name.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JLabel name = label(p.name, TEXT, font(DISPLAY_FAMILY, Font.BOLD, 16));
         String loaderWord = "fabric".equalsIgnoreCase(p.loader) ? "Fabric" : "Vanilla";
-        JLabel badge = new JLabel("<html><font color='" + hex(ACCENT) + "'>" + loaderWord + "</font>  "
-                + p.version + "</html>");
-        badge.setForeground(MUTED);
-        badge.setFont(font(UI_FAMILY, Font.PLAIN, 12));
-        badge.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JLabel badge = label("<html><font color='" + hex(ACCENT) + "'>" + loaderWord + "</font>  "
+                + p.version + "</html>", MUTED, font(UI_FAMILY, Font.PLAIN, 12));
 
         body.add(name);
         body.add(Box.createVerticalStrut(3));
@@ -605,8 +577,7 @@ final class ProfilesTab {
         body.add(Box.createVerticalStrut(8));
 
         // Play now (wide) + gear
-        JPanel actions = new JPanel(new BorderLayout(8, 0));
-        actions.setOpaque(false);
+        JPanel actions = clear(new BorderLayout(8, 0));
         actions.setAlignmentX(Component.LEFT_ALIGNMENT);
         actions.setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
         if (running) {
@@ -628,8 +599,7 @@ final class ProfilesTab {
         gear.setPreferredSize(new Dimension(42, 38));
         gear.setToolTipText("Profile settings");
         gear.addActionListener(e -> { if (app.profileWizard.editProfileDialog(p)) refreshProfiles(); });
-        JPanel side = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
-        side.setOpaque(false);
+        JPanel side = clear(new FlowLayout(FlowLayout.RIGHT, 6, 0));
         side.add(folderButton(p, 42));
         side.add(gear);
         actions.add(side, BorderLayout.EAST);
@@ -689,8 +659,7 @@ final class ProfilesTab {
 
     /** Category tabs for the Profiles screen (All / Java / Bedrock / Vanilla / Custom). */
     JComponent buildProfileCatBar() {
-        JPanel bar = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
-        bar.setOpaque(false);
+        JPanel bar = clear(new FlowLayout(FlowLayout.LEFT, 6, 0));
         bar.setAlignmentX(Component.LEFT_ALIGNMENT);
         bar.setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
         profileCatTabs.clear();

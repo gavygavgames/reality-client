@@ -28,10 +28,8 @@ final class WardrobeTab {
 
     /** The whole screen: the 3D preview next to everything you can change. */
     JComponent buildWardrobeTab() {
-        JPanel all = new JPanel(new BorderLayout(16, 0));
-        all.setOpaque(false);
-        JPanel west = new JPanel(new BorderLayout());
-        west.setOpaque(false);
+        JPanel all = clear(new BorderLayout(16, 0));
+        JPanel west = clear(new BorderLayout());
         preview = new PlayerPreview();
         preview.wear(() -> movingSkin != null ? movingSkin.now() : wornSkin != null ? wornSkin : app.accountsUi.activeSkin(),
                 () -> movingCape != null ? movingCape.now() : wornCape);
@@ -235,8 +233,7 @@ final class WardrobeTab {
     private JCheckBox capeToggle;
 
     private JPanel newShelf() {
-        JPanel p = new JPanel(new WrapLayout(FlowLayout.LEFT, 8, 8));
-        p.setOpaque(false);
+        JPanel p = clear(new WrapLayout(FlowLayout.LEFT, 8, 8));
         p.setAlignmentX(Component.LEFT_ALIGNMENT);
         return p;
     }
@@ -382,11 +379,7 @@ final class WardrobeTab {
 
         refreshAvatar();   // fill the skin preview
 
-        JScrollPane sp = new JScrollPane(root);
-        sp.setOpaque(false);
-        sp.getViewport().setOpaque(false);
-        sp.setBorder(null);
-        sp.getVerticalScrollBar().setUnitIncrement(16);
+        JScrollPane sp = scroll(root);
         sp.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
         return sp;
     }

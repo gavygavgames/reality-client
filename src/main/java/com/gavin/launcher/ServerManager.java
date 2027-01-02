@@ -27,8 +27,7 @@ final class ServerManager {
     private Timer timer;
 
     JComponent buttons() {
-        JPanel row = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        row.setOpaque(false);
+        JPanel row = clear(new FlowLayout(FlowLayout.LEFT, 8, 0));
         button(row, "Settings", s -> ServerProps.edit(tab.app, s.name, tab.serverDir(s), tab.busy(s.name)));
         button(row, "Mods", this::mods);
         button(row, "Players", this::players);
@@ -44,8 +43,7 @@ final class ServerManager {
     }
 
     JComponent sidePanel() {
-        JPanel side = new JPanel(new BorderLayout(0, 8));
-        side.setOpaque(false);
+        JPanel side = clear(new BorderLayout(0, 8));
         side.setPreferredSize(new Dimension(210, 10));
         status = new JLabel("Stopped");
         status.setForeground(TEXT);

@@ -29,8 +29,7 @@ final class NavButton extends JButton {
     void setActive(boolean a) { active = a; setForeground(a ? TEXT : MUTED); repaint(); }
     private static Color fade(Color c, int a) { return new Color(c.getRed(), c.getGreen(), c.getBlue(), a); }
     @Override protected void paintComponent(Graphics g) {
-        Graphics2D g2 = (Graphics2D) g.create();
-        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        Graphics2D g2 = smooth(g);
         boolean hover = getModel().isRollover();
         if (active) {
             g2.setColor(fade(navColor, 46));                                   // soft colour wash

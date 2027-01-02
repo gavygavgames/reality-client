@@ -39,11 +39,10 @@ final class ServersTab {
     }
 
     JComponent buildServerList() {
-        JPanel root = new JPanel(new BorderLayout(0, 10));
-        root.setOpaque(false);
+        JPanel root = clear(new BorderLayout(0, 10));
 
-        JPanel north = new JPanel(new BorderLayout());
-        north.setOpaque(false);
+
+        JPanel north = clear(new BorderLayout());
         north.add(app.heading("Host Server",
                 "Create servers and run them on this PC — friends on your WiFi join your IP."), BorderLayout.CENTER);
         RoundButton create = new RoundButton("+ Create Server", GREEN_DK);
@@ -51,17 +50,13 @@ final class ServersTab {
         create.addActionListener(e -> createServerDialog());
         JButton serversFolder = app.smallButton("Open folder");
         serversFolder.addActionListener(e -> app.openFolderPath(LauncherGui.ROOT.resolve("server")));
-        JPanel cr = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        cr.setOpaque(false); cr.add(serversFolder); cr.add(create);
+        JPanel cr = clear(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        cr.add(serversFolder); cr.add(create);
         north.add(cr, BorderLayout.EAST);
         root.add(north, BorderLayout.NORTH);
 
-        serverListHost = new JPanel();
-        serverListHost.setOpaque(false);
-        serverListHost.setLayout(new BoxLayout(serverListHost, BoxLayout.Y_AXIS));
-        JScrollPane sc = new JScrollPane(serverListHost);
-        sc.setOpaque(false); sc.getViewport().setOpaque(false); sc.setBorder(null);
-        sc.getVerticalScrollBar().setUnitIncrement(16);
+        serverListHost = column();
+        JScrollPane sc = scroll(serverListHost);
         root.add(sc, BorderLayout.CENTER);
 
         JLabel ipNote = app.muted("<html>This PC: <b style='color:" + hex(ACCENT) + "'>" + ServerHost.localIp()
@@ -72,11 +67,10 @@ final class ServersTab {
     }
 
     JComponent buildServerConsole() {
-        JPanel root = new JPanel(new BorderLayout(10, 8));
-        root.setOpaque(false);
+        JPanel root = clear(new BorderLayout(10, 8));
 
-        JPanel top = new JPanel(new BorderLayout(10, 0));
-        top.setOpaque(false);
+
+        JPanel top = clear(new BorderLayout(10, 0));
         JButton back = app.smallButton("Servers");
         back.setIcon(new GlyphIcon("back", 13));
         back.setIconTextGap(7);
@@ -92,8 +86,8 @@ final class ServersTab {
             Config.Server s = openServerName == null ? null : findServer(openServerName);
             if (s != null) openServerFolder(s);
         });
-        JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
-        left.setOpaque(false); left.add(back); left.add(serverTitleLabel);
+        JPanel left = clear(new FlowLayout(FlowLayout.LEFT, 10, 0));
+        left.add(back); left.add(serverTitleLabel);
         JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         JButton copyBtn = app.smallButton("Copy address");
         copyBtn.setToolTipText("Copies what friends type in to join");
@@ -101,8 +95,7 @@ final class ServersTab {
         right.setOpaque(false); right.add(copyBtn); right.add(filesBtn); right.add(serverStartBtn);
         top.add(left, BorderLayout.WEST);
         top.add(right, BorderLayout.EAST);
-        JPanel head = new JPanel(new BorderLayout(0, 8));
-        head.setOpaque(false);
+        JPanel head = clear(new BorderLayout(0, 8));
         head.add(top, BorderLayout.NORTH);
         head.add(manager.buttons(), BorderLayout.CENTER);
         root.add(head, BorderLayout.NORTH);
@@ -158,8 +151,7 @@ final class ServersTab {
         boolean running = busy(s.name);
         JPanel cardP = new JPanel(new BorderLayout(14, 0)) {
             @Override protected void paintComponent(Graphics g) {
-                Graphics2D g2 = (Graphics2D) g.create();
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                Graphics2D g2 = smooth(g);
                 g2.setColor(PANEL);
                 g2.fillRoundRect(0, 0, getWidth(), getHeight(), 14, 14);
                 if (running) {
@@ -181,13 +173,8 @@ final class ServersTab {
         tile.setPreferredSize(new Dimension(44, 44));
         cardP.add(tile, BorderLayout.WEST);
 
-        JPanel txt = new JPanel();
-        txt.setOpaque(false);
-        txt.setLayout(new BoxLayout(txt, BoxLayout.Y_AXIS));
-        JLabel name = new JLabel(s.name);
-        name.setForeground(TEXT);
-        name.setFont(font(DISPLAY_FAMILY, Font.BOLD, 16));
-        name.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JPanel txt = column();
+        JLabel name = label(s.name, TEXT, font(DISPLAY_FAMILY, Font.BOLD, 16));
         JLabel meta = new JLabel("<html>" + cap(s.loader) + " " + s.version + "  ·  " + (s.ramMb / 1024) + " GB"
                 + "  ·  <font color='" + hex(MUTED) + "'>" + joinAddress(s) + "</font>"
                 + (s.tunnel ? "  ·  <font color='" + hex(ACCENT) + "'>public (playit)</font>" : "")
@@ -198,8 +185,7 @@ final class ServersTab {
         txt.add(name); txt.add(Box.createVerticalStrut(2)); txt.add(meta);
         cardP.add(txt, BorderLayout.CENTER);
 
-        JPanel btns = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        btns.setOpaque(false);
+        JPanel btns = clear(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         RoundButton go = new RoundButton(running ? "Stop" : "Start", running ? ACCENT : GREEN_DK);
         go.setFont(font(UI_FAMILY, Font.BOLD, 14));
         go.addActionListener(e -> {

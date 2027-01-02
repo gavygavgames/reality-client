@@ -22,21 +22,17 @@ final class WorldsTab {
     // ----------------------------------------------------------- Worlds tab
 
     JComponent buildWorldsTab() {
-        JPanel root = new JPanel(new BorderLayout(10, 10));
-        root.setOpaque(false);
+        JPanel root = clear(new BorderLayout(10, 10));
         worldHeading = app.heading("Worlds", "Single-player worlds in this profile.");
 
-        JPanel controls = new JPanel(new BorderLayout(10, 0));
-        controls.setOpaque(false);
+        JPanel controls = clear(new BorderLayout(10, 0));
         controls.setBorder(new EmptyBorder(10, 0, 4, 0));
-        JPanel wleft = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        wleft.setOpaque(false);
+        JPanel wleft = clear(new FlowLayout(FlowLayout.LEFT, 8, 0));
         wleft.add(app.muted("Profile"));
         app.worldProfileBox = app.makeProfileBox(this::refreshWorlds);
         wleft.add(app.worldProfileBox);
         controls.add(wleft, BorderLayout.WEST);
-        JPanel toolbar = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        toolbar.setOpaque(false);
+        JPanel toolbar = clear(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         JButton open = app.smallButton("Open folder");
         JButton refreshB = app.smallButton("Refresh");
         open.addActionListener(e -> app.openSub("saves"));
@@ -47,18 +43,13 @@ final class WorldsTab {
         toolbar.add(allBackups); toolbar.add(open); toolbar.add(refreshB);
         controls.add(toolbar, BorderLayout.EAST);
 
-        JPanel north = new JPanel(new BorderLayout());
-        north.setOpaque(false);
+        JPanel north = clear(new BorderLayout());
         north.add(worldHeading, BorderLayout.NORTH);
         north.add(controls, BorderLayout.SOUTH);
         root.add(north, BorderLayout.NORTH);
 
-        worldListHost = new JPanel();
-        worldListHost.setOpaque(false);
-        worldListHost.setLayout(new BoxLayout(worldListHost, BoxLayout.Y_AXIS));
-        JScrollPane sc = new JScrollPane(worldListHost);
-        sc.setOpaque(false); sc.getViewport().setOpaque(false); sc.setBorder(null);
-        sc.getVerticalScrollBar().setUnitIncrement(16);
+        worldListHost = column();
+        JScrollPane sc = scroll(worldListHost);
         root.add(sc, BorderLayout.CENTER);
         return root;
     }
@@ -222,17 +213,10 @@ final class WorldsTab {
         tile.setPreferredSize(new Dimension(44, 44));
         cardP.add(tile, BorderLayout.WEST);
 
-        JPanel txt = new JPanel();
-        txt.setOpaque(false);
-        txt.setLayout(new BoxLayout(txt, BoxLayout.Y_AXIS));
-        JLabel nameL = new JLabel(name);
-        nameL.setForeground(TEXT);
-        nameL.setFont(font(DISPLAY_FAMILY, Font.BOLD, 16));
-        nameL.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JPanel txt = column();
+        JLabel nameL = label(name, TEXT, font(DISPLAY_FAMILY, Font.BOLD, 16));
         final String played = LauncherGui.ago(forTime);
-        JLabel meta = app.muted("Last played " + played + "  ·  …");
-        meta.setFont(font(DISPLAY_FAMILY, Font.PLAIN, 13));
-        meta.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JLabel meta = label("Last played " + played + "  ·  …", MUTED, font(DISPLAY_FAMILY, Font.PLAIN, 13));
         // Reading the picture and adding up the size is slow for big worlds, so the row is shown first.
         int list = listNo;
         SLOW.execute(() -> {
@@ -275,8 +259,8 @@ final class WorldsTab {
             try { Trash.move(world); } catch (Exception ex) { app.info("Couldn't delete: " + ex.getMessage()); }
             refreshWorlds();
         });
-        JPanel btns = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        btns.setOpaque(false); btns.add(open); btns.add(backups); btns.add(more); btns.add(delete);
+        JPanel btns = clear(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        btns.add(open); btns.add(backups); btns.add(more); btns.add(delete);
         cardP.add(btns, BorderLayout.EAST);
         return cardP;
     }

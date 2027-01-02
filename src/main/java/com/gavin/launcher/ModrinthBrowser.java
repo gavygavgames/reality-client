@@ -57,24 +57,20 @@ final class ModrinthBrowser {
         JTextField q = new JTextField();
         q.putClientProperty("JTextField.placeholderText", "Search Modrinth…");
         JButton go = app.smallButton("Search");
-        JPanel searchWrap = new JPanel(new BorderLayout(8, 0));
-        searchWrap.setOpaque(false);
+        JPanel searchWrap = clear(new BorderLayout(8, 0));
         searchWrap.add(q, BorderLayout.CENTER);
         searchWrap.add(go, BorderLayout.EAST);
 
         JButton prev = app.smallButton("Prev");
         JButton next = app.smallButton("Next");
         JLabel pageLbl = app.muted("");
-        JPanel pager = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
-        pager.setOpaque(false);
+        JPanel pager = clear(new FlowLayout(FlowLayout.RIGHT, 6, 0));
         pager.add(prev); pager.add(pageLbl); pager.add(next);
 
-        JPanel top = new JPanel(new BorderLayout(10, 0));
-        top.setOpaque(false);
+        JPanel top = clear(new BorderLayout(10, 0));
         top.add(searchWrap, BorderLayout.CENTER);
         top.add(pager, BorderLayout.EAST);
-        JPanel types = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
-        types.setOpaque(false);
+        JPanel types = clear(new FlowLayout(FlowLayout.LEFT, 6, 0));
         JButton fromFile = app.smallButton("Install from file");
         fromFile.setToolTipText("Install a modpack file (.mrpack) from this computer");
         fromFile.addActionListener(e -> {
@@ -83,8 +79,7 @@ final class ModrinthBrowser {
             d.dispose();
             Modpacks.installFromFile(app, f.toPath());
         });
-        JPanel north = new JPanel(new BorderLayout(0, 10));
-        north.setOpaque(false);
+        JPanel north = clear(new BorderLayout(0, 10));
         north.add(types, BorderLayout.NORTH);
         north.add(top, BorderLayout.CENTER);
         root.add(north, BorderLayout.NORTH);
@@ -101,16 +96,11 @@ final class ModrinthBrowser {
         root.add(sc, BorderLayout.CENTER);
 
         // ---- filters sidebar ----
-        JPanel filters = new JPanel();
-        filters.setOpaque(false);
-        filters.setLayout(new BoxLayout(filters, BoxLayout.Y_AXIS));
+        JPanel filters = column();
         filters.setPreferredSize(new Dimension(172, 10));
         Runnable buildFilters = () -> {
         filters.removeAll();
-        JLabel ftitle = new JLabel("Filters");
-        ftitle.setForeground(TEXT);
-        ftitle.setFont(font(DISPLAY_FAMILY, Font.BOLD, 18));
-        ftitle.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JLabel ftitle = label("Filters", TEXT, font(DISPLAY_FAMILY, Font.BOLD, 18));
         filters.add(ftitle);
         filters.add(Box.createVerticalStrut(12));
 
@@ -200,10 +190,7 @@ final class ModrinthBrowser {
     }
 
     JComponent filterHeader(String t) {
-        JLabel l = new JLabel(t.toUpperCase());
-        l.setForeground(ACCENT);
-        l.setFont(font(DISPLAY_FAMILY, Font.BOLD, 12));
-        l.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JLabel l = label(t.toUpperCase(), ACCENT, font(DISPLAY_FAMILY, Font.BOLD, 12));
         l.setBorder(new EmptyBorder(2, 0, 4, 0));
         return l;
     }
@@ -235,23 +222,16 @@ final class ModrinthBrowser {
         loadModIcon(r.iconUrl, 44, icon);
         card.add(icon, BorderLayout.WEST);
 
-        JPanel txt = new JPanel();
-        txt.setOpaque(false);
-        txt.setLayout(new BoxLayout(txt, BoxLayout.Y_AXIS));
-        JLabel title = new JLabel("<html><b>" + htmlEsc(r.title) + "</b>"
+        JPanel txt = column();
+        JLabel title = label("<html><b>" + htmlEsc(r.title) + "</b>"
                 + (r.author == null || r.author.isBlank() ? "" : " <font color='" + hex(MUTED) + "'>by " + htmlEsc(r.author) + "</font>")
-                + "</html>");
-        title.setForeground(TEXT);
-        title.setFont(font(DISPLAY_FAMILY, Font.BOLD, 15));
-        title.setAlignmentX(Component.LEFT_ALIGNMENT);
+                + "</html>", TEXT, font(DISPLAY_FAMILY, Font.BOLD, 15));
         String descTxt = r.description == null ? "" : r.description;
         if (descTxt.length() > 100) descTxt = descTxt.substring(0, 100) + "…";
         JLabel sub = app.muted(descTxt);
         sub.setAlignmentX(Component.LEFT_ALIGNMENT);
-        JLabel dl = app.muted((r.downloads > 0 ? String.format("%,d downloads", r.downloads) : "")
-                + (r.categories == null || r.categories.isBlank() ? "" : "    " + r.categories));
-        dl.setFont(font(UI_FAMILY, Font.PLAIN, 11));
-        dl.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JLabel dl = label((r.downloads > 0 ? String.format("%,d downloads", r.downloads) : "")
+                + (r.categories == null || r.categories.isBlank() ? "" : "    " + r.categories), MUTED, font(UI_FAMILY, Font.PLAIN, 11));
         txt.add(title); txt.add(Box.createVerticalStrut(2)); txt.add(sub);
         txt.add(Box.createVerticalStrut(2)); txt.add(dl);
         card.add(txt, BorderLayout.CENTER);
@@ -268,8 +248,7 @@ final class ModrinthBrowser {
 
     /** The Install button, which turns into a progress bar and then "Done". */
     private JComponent installButton(Mods.Result r, Config.Profile p, Type type, JDialog catalog) {
-        JPanel ep = new JPanel(new GridBagLayout());
-        ep.setOpaque(false);
+        JPanel ep = clear(new GridBagLayout());
         ep.setPreferredSize(new Dimension(122, 44));
 
         RoundButton install = new RoundButton("Install", GREEN);

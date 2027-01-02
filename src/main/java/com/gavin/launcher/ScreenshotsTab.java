@@ -35,20 +35,14 @@ final class ScreenshotsTab {
     private final Map<Path, ImageIcon> small = new ConcurrentHashMap<>();
 
     JComponent build() {
-        JPanel root = new JPanel(new BorderLayout(10, 10));
-        root.setOpaque(false);
-        JPanel top = new JPanel(new BorderLayout());
-        top.setOpaque(false);
+        JPanel root = clear(new BorderLayout(10, 10));
+        JPanel top = clear(new BorderLayout());
         top.add(app.heading("Screenshots", "From all your profiles, newest first."), BorderLayout.WEST);
         count = app.muted("");
         top.add(count, BorderLayout.EAST);
         root.add(top, BorderLayout.NORTH);
-        host = new JPanel(new WrapLayout(FlowLayout.LEFT, 10, 10));
-        host.setOpaque(false);
-        JScrollPane sc = new JScrollPane(host);
-        sc.setOpaque(false);
-        sc.getViewport().setOpaque(false);
-        sc.setBorder(null);
+        host = clear(new WrapLayout(FlowLayout.LEFT, 10, 10));
+        JScrollPane sc = scroll(host);
         sc.getVerticalScrollBar().setUnitIncrement(20);
         sc.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
         root.add(sc, BorderLayout.CENTER);
@@ -144,8 +138,7 @@ final class ScreenshotsTab {
         root.setBackground(BG);
         root.setBorder(new EmptyBorder(10, 10, 10, 10));
         root.add(new JLabel(new ImageIcon(img.getScaledInstance(Math.max(1, (int) (img.getWidth() * k)), -1, Image.SCALE_SMOOTH))), BorderLayout.CENTER);
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.CENTER, 8, 0));
-        buttons.setOpaque(false);
+        JPanel buttons = clear(new FlowLayout(FlowLayout.CENTER, 8, 0));
         JButton copy = app.smallButton("Copy"), folder = app.smallButton("Open folder"), banner = app.smallButton("Use as profile banner"),
                 menu = app.smallButton("Use as background"), delete = app.smallButton("Delete");
         copy.addActionListener(e -> {

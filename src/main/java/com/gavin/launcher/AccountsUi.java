@@ -55,17 +55,13 @@ final class AccountsUi {
         h.setForeground(TEXT);
         h.setFont(font(DISPLAY_FAMILY, Font.BOLD, 19));
         JLabel sub = app.muted("Pick which Microsoft account to use");
-        JPanel head = new JPanel();
-        head.setOpaque(false);
-        head.setLayout(new BoxLayout(head, BoxLayout.Y_AXIS));
+        JPanel head = column();
         h.setAlignmentX(Component.LEFT_ALIGNMENT);
         sub.setAlignmentX(Component.LEFT_ALIGNMENT);
         head.add(h); head.add(Box.createVerticalStrut(2)); head.add(sub);
         root.add(head, BorderLayout.NORTH);
 
-        JPanel list = new JPanel();
-        list.setOpaque(false);
-        list.setLayout(new BoxLayout(list, BoxLayout.Y_AXIS));
+        JPanel list = column();
         Config.Account active = app.config.activeAcct();
         for (Config.Account a : options) {
             boolean cur = active != null && a.name.equals(active.name);
@@ -76,11 +72,7 @@ final class AccountsUi {
         list.add(accountRow("Add another account", "Sign in with a new Microsoft account", false,
                 () -> { pickAddRequested = true; d.dispose(); }));
 
-        JScrollPane sc = new JScrollPane(list);
-        sc.setBorder(null);
-        sc.setOpaque(false);
-        sc.getViewport().setOpaque(false);
-        sc.getVerticalScrollBar().setUnitIncrement(16);
+        JScrollPane sc = scroll(list);
         root.add(sc, BorderLayout.CENTER);
 
         int rows = options.size() + 1;
@@ -110,16 +102,9 @@ final class AccountsUi {
         tile.setPreferredSize(new Dimension(40, 40));
         card.add(tile, BorderLayout.WEST);
 
-        JPanel txt = new JPanel();
-        txt.setOpaque(false);
-        txt.setLayout(new BoxLayout(txt, BoxLayout.Y_AXIS));
-        JLabel nm = new JLabel(name);
-        nm.setForeground(TEXT);
-        nm.setFont(font(DISPLAY_FAMILY, Font.BOLD, 15));
-        nm.setAlignmentX(Component.LEFT_ALIGNMENT);
-        JLabel sb = app.muted(subline);
-        sb.setFont(font(UI_FAMILY, Font.PLAIN, 12));
-        sb.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JPanel txt = column();
+        JLabel nm = label(name, TEXT, font(DISPLAY_FAMILY, Font.BOLD, 15));
+        JLabel sb = label(subline, MUTED, font(UI_FAMILY, Font.PLAIN, 12));
         txt.add(nm); txt.add(Box.createVerticalStrut(2)); txt.add(sb);
         card.add(txt, BorderLayout.CENTER);
 
@@ -129,8 +114,7 @@ final class AccountsUi {
             public void mouseExited(java.awt.event.MouseEvent e) { card.setBackground(active ? SEL : PANEL); }
         });
 
-        JPanel wrap = new JPanel(new BorderLayout());
-        wrap.setOpaque(false);
+        JPanel wrap = clear(new BorderLayout());
         wrap.add(card, BorderLayout.CENTER);
         wrap.setMaximumSize(new Dimension(Integer.MAX_VALUE, 64));
         wrap.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -163,8 +147,7 @@ final class AccountsUi {
     JComponent buildAccountPill() {
         JPanel pill = new JPanel(new BorderLayout(8, 0)) {
             @Override protected void paintComponent(Graphics g) {
-                Graphics2D g2 = (Graphics2D) g.create();
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                Graphics2D g2 = smooth(g);
                 g2.setColor(new Color(0, 0, 0, 95));
                 g2.fillRoundRect(0, 0, getWidth(), getHeight(), 18, 18);
                 g2.dispose();

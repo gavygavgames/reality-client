@@ -47,16 +47,13 @@ final class ContentTab {
      * each row with a type badge, source, version, update / gear / toggle / remove.
      */
     JComponent buildModsTab() {
-        JPanel root = new JPanel(new BorderLayout(10, 10));
-        root.setOpaque(false);
+        JPanel root = clear(new BorderLayout(10, 10));
         contentHeading = app.heading("Content", "Mods, resource packs and shaders for this profile.");
 
         // --- row 1: profile picker (left) + search (right) ---
-        JPanel row1 = new JPanel(new BorderLayout(10, 0));
-        row1.setOpaque(false);
+        JPanel row1 = clear(new BorderLayout(10, 0));
         row1.setBorder(new EmptyBorder(10, 0, 2, 0));
-        JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        left.setOpaque(false);
+        JPanel left = clear(new FlowLayout(FlowLayout.LEFT, 8, 0));
         left.add(app.muted("Profile"));
         app.contentProfileBox = app.makeProfileBox(this::refreshMods);
         left.add(app.contentProfileBox);
@@ -81,8 +78,7 @@ final class ContentTab {
         row1.add(searchWrap, BorderLayout.EAST);
 
         // --- row 2: action buttons (right-aligned) ---
-        JPanel row2 = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        row2.setOpaque(false);
+        JPanel row2 = clear(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         JButton realityBtn = new RoundButton("+ Reality Mods", ACCENT);
         realityBtn.setFont(font(UI_FAMILY, Font.BOLD, 13));
         updateAllBtn = app.smallButton("Updates");
@@ -116,9 +112,7 @@ final class ContentTab {
         optimize.addActionListener(e -> app.profileWizard.optimizeCurrentProfile());
         row2.add(realityBtn); row2.add(add); row2.add(browse); row2.add(optimize); row2.add(updateAllBtn); row2.add(groups); row2.add(schematics); row2.add(more);
 
-        JPanel north = new JPanel();
-        north.setOpaque(false);
-        north.setLayout(new BoxLayout(north, BoxLayout.Y_AXIS));
+        JPanel north = column();
         contentHeading.setAlignmentX(Component.LEFT_ALIGNMENT);
         row1.setAlignmentX(Component.LEFT_ALIGNMENT);
         row1.setMaximumSize(new Dimension(Integer.MAX_VALUE, 42));
@@ -132,14 +126,8 @@ final class ContentTab {
         north.add(buildSelectBar());
         root.add(north, BorderLayout.NORTH);
 
-        contentListHost = new JPanel();
-        contentListHost.setOpaque(false);
-        contentListHost.setLayout(new BoxLayout(contentListHost, BoxLayout.Y_AXIS));
-        JScrollPane sc = new JScrollPane(contentListHost);
-        sc.setOpaque(false);
-        sc.getViewport().setOpaque(false);
-        sc.setBorder(null);
-        sc.getVerticalScrollBar().setUnitIncrement(16);
+        contentListHost = column();
+        JScrollPane sc = scroll(contentListHost);
         root.add(sc, BorderLayout.CENTER);
 
         // drag files straight onto the list — jars→mods, zips→the active category's folder
@@ -161,8 +149,7 @@ final class ContentTab {
 
     /** The segmented category tabs (All / Mods / Resource Packs / Shaders / Disabled). */
     JComponent buildCatBar() {
-        JPanel bar = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
-        bar.setOpaque(false);
+        JPanel bar = clear(new FlowLayout(FlowLayout.LEFT, 6, 0));
         bar.setAlignmentX(Component.LEFT_ALIGNMENT);
         bar.setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
         contentCatTabs.clear();
@@ -181,8 +168,7 @@ final class ContentTab {
 
     /** Shown while mods or packs are ticked: does one thing to all of them. */
     private JComponent buildSelectBar() {
-        selectBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 6));
-        selectBar.setOpaque(false);
+        selectBar = clear(new FlowLayout(FlowLayout.LEFT, 8, 6));
         selectBar.setAlignmentX(Component.LEFT_ALIGNMENT);
         selectBar.setMaximumSize(new Dimension(Integer.MAX_VALUE, 52));
         selectLabel = new JLabel();
@@ -423,29 +409,20 @@ final class ContentTab {
         pick.setOpaque(false);
         pick.setToolTipText("Tick several to change them together");
         pick.addActionListener(e -> { if (pick.isSelected()) selected.add(it.file); else selected.remove(it.file); updateSelectBar(); });
-        JPanel west = new JPanel(new BorderLayout(8, 0));
-        west.setOpaque(false);
+        JPanel west = clear(new BorderLayout(8, 0));
         west.add(pick, BorderLayout.WEST);
         west.add(tile, BorderLayout.CENTER);
         cardP.add(west, BorderLayout.WEST);
 
-        JPanel txt = new JPanel();
-        txt.setOpaque(false);
-        txt.setLayout(new BoxLayout(txt, BoxLayout.Y_AXIS));
-        JLabel name = new JLabel(it.name);
-        name.setForeground(disabled ? MUTED : TEXT);
-        name.setFont(font(DISPLAY_FAMILY, Font.BOLD, 15));
-        name.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JPanel txt = column();
+        JLabel name = label(it.name, disabled ? MUTED : TEXT, font(DISPLAY_FAMILY, Font.BOLD, 15));
         // Subline is just the source word — "Custom" or "Modrinth" (no author clutter).
-        JLabel subL = app.muted(it.source);
-        subL.setFont(font(UI_FAMILY, Font.PLAIN, 12));
-        subL.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JLabel subL = label(it.source, MUTED, font(UI_FAMILY, Font.PLAIN, 12));
         txt.add(name); txt.add(Box.createVerticalStrut(2)); txt.add(subL);
         cardP.add(txt, BorderLayout.CENTER);
 
         // right cluster: [REALITY] · type badge · version · update · gear · toggle · remove
-        JPanel east = new JPanel(new FlowLayout(FlowLayout.RIGHT, 7, 0));
-        east.setOpaque(false);
+        JPanel east = clear(new FlowLayout(FlowLayout.RIGHT, 7, 0));
         boolean builtin = ProfileWizard.isRealityMod(it.id);
         if (builtin) east.add(app.badge("REALITY", disabled ? new Color(0x3A3F4A) : ACCENT, Color.WHITE));
         east.add(app.badge(kindLabel(it.kind), disabled ? new Color(0x3A3F4A) : kindColor(it.kind), Color.WHITE));

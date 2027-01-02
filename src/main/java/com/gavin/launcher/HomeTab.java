@@ -56,13 +56,8 @@ final class HomeTab {
         heroAvatar.setHorizontalAlignment(SwingConstants.CENTER);
         hero.add(heroAvatar, BorderLayout.WEST);
 
-        JPanel heroMid = new JPanel();
-        heroMid.setOpaque(false);
-        heroMid.setLayout(new BoxLayout(heroMid, BoxLayout.Y_AXIS));
-        heroName = new JLabel("Not signed in");
-        heroName.setForeground(Color.WHITE);
-        heroName.setFont(font(DISPLAY_FAMILY, Font.BOLD, 24));
-        heroName.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JPanel heroMid = column();
+        heroName = label("Not signed in", Color.WHITE, font(DISPLAY_FAMILY, Font.BOLD, 24));
         homeWelcome = new JLabel();     // reused for the "playing X" subline
         homeWelcome.setForeground(new Color(255, 255, 255, 210));
         homeWelcome.setFont(font(UI_FAMILY, Font.PLAIN, 13));
@@ -93,14 +88,11 @@ final class HomeTab {
         // hero + big "Selected profile" play card, stacked at the top
         hero.setAlignmentX(Component.LEFT_ALIGNMENT);
         hero.setMaximumSize(new Dimension(Integer.MAX_VALUE, 134));
-        JPanel topStack = new JPanel();
-        topStack.setOpaque(false);
-        topStack.setLayout(new BoxLayout(topStack, BoxLayout.Y_AXIS));
+        JPanel topStack = column();
         topStack.add(hero);
         topStack.add(Box.createVerticalStrut(12));
         topStack.add(buildPlayCard());
-        JPanel news = new JPanel(new BorderLayout());
-        news.setOpaque(false);
+        JPanel news = clear(new BorderLayout());
         news.setBorder(new EmptyBorder(12, 0, 0, 0));
         news.setAlignmentX(Component.LEFT_ALIGNMENT);
         news.setVisible(false);
@@ -109,26 +101,17 @@ final class HomeTab {
         root.add(topStack, BorderLayout.NORTH);
 
         // ---- profile rows ----
-        JPanel center = new JPanel(new BorderLayout(0, 8));
-        center.setOpaque(false);
+        JPanel center = clear(new BorderLayout(0, 8));
         JLabel yourProfiles = app.muted("Your profiles");
         yourProfiles.setFont(font(DISPLAY_FAMILY, Font.BOLD, 14));
         yourProfiles.setBorder(new EmptyBorder(4, 2, 0, 0));
 
-        homeProfileHost = new JPanel();
-        homeProfileHost.setOpaque(false);
-        homeProfileHost.setLayout(new BoxLayout(homeProfileHost, BoxLayout.Y_AXIS));
-        JScrollPane pScroll = new JScrollPane(homeProfileHost);
-        pScroll.setOpaque(false);
-        pScroll.getViewport().setOpaque(false);
-        pScroll.setBorder(null);
-        pScroll.getVerticalScrollBar().setUnitIncrement(16);
+        homeProfileHost = column();
+        JScrollPane pScroll = scroll(homeProfileHost);
         pScroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
 
         // Bedrock editions panel (shown when the Bedrock edition is selected)
-        JPanel bedrockPanel = new JPanel();
-        bedrockPanel.setOpaque(false);
-        bedrockPanel.setLayout(new BoxLayout(bedrockPanel, BoxLayout.Y_AXIS));
+        JPanel bedrockPanel = column();
         bedrockPanel.add(bedrockRow("Bedrock — Release", Bedrock.RELEASE_FAMILY));
         bedrockPanel.add(Box.createVerticalStrut(10));
         bedrockPanel.add(bedrockRow("Bedrock — Preview", Bedrock.PREVIEW_FAMILY));
@@ -150,12 +133,10 @@ final class HomeTab {
         javaTab.addActionListener(e -> selJava.run());
         bedrockTab.addActionListener(e -> selBed.run());
 
-        JPanel seg = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
-        seg.setOpaque(false);
+        JPanel seg = clear(new FlowLayout(FlowLayout.RIGHT, 6, 0));
         seg.add(javaTab);
         seg.add(bedrockTab);
-        JPanel top = new JPanel(new BorderLayout());
-        top.setOpaque(false);
+        JPanel top = clear(new BorderLayout());
         top.add(yourProfiles, BorderLayout.WEST);
         top.add(seg, BorderLayout.EAST);
         center.add(top, BorderLayout.NORTH);
@@ -165,11 +146,10 @@ final class HomeTab {
         root.add(center, BorderLayout.CENTER);
 
         // ---- bottom: action bar + compact log ----
-        JPanel south = new JPanel(new BorderLayout(0, 8));
-        south.setOpaque(false);
+        JPanel south = clear(new BorderLayout(0, 8));
 
-        JPanel actionBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        actionBar.setOpaque(false);
+
+        JPanel actionBar = clear(new FlowLayout(FlowLayout.LEFT, 8, 0));
         JButton manageBtn = app.smallButton("Manage All Profiles");
         JButton addModsBtn = app.smallButton("Add Mods");
         manageBtn.addActionListener(e -> app.showCard("profiles"));
@@ -199,8 +179,7 @@ final class HomeTab {
     JPanel homeInfoCard(String title) {
         JPanel card = new JPanel() {
             @Override protected void paintComponent(Graphics g) {
-                Graphics2D g2 = (Graphics2D) g.create();
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                Graphics2D g2 = smooth(g);
                 g2.setColor(PANEL);
                 g2.fillRoundRect(0, 0, getWidth(), getHeight(), 14, 14);
                 g2.dispose();
@@ -210,10 +189,7 @@ final class HomeTab {
         card.setLayout(new BoxLayout(card, BoxLayout.Y_AXIS));
         card.setBorder(new EmptyBorder(12, 14, 14, 14));
         card.setAlignmentX(Component.LEFT_ALIGNMENT);
-        JLabel t = new JLabel(title.toUpperCase());
-        t.setForeground(ACCENT);
-        t.setFont(font(DISPLAY_FAMILY, Font.BOLD, 12));
-        t.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JLabel t = label(title.toUpperCase(), ACCENT, font(DISPLAY_FAMILY, Font.BOLD, 12));
         card.add(t);
         card.add(Box.createVerticalStrut(8));
         return card;
@@ -229,8 +205,7 @@ final class HomeTab {
     JComponent bedrockRow(String title, String family) {
         JPanel card = new JPanel(new BorderLayout(12, 0)) {
             @Override protected void paintComponent(Graphics g) {
-                Graphics2D g2 = (Graphics2D) g.create();
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                Graphics2D g2 = smooth(g);
                 g2.setColor(PANEL);
                 g2.fillRoundRect(0, 0, getWidth(), getHeight(), 14, 14);
                 g2.dispose();
@@ -241,17 +216,9 @@ final class HomeTab {
         card.setMaximumSize(new Dimension(Integer.MAX_VALUE, 74));
         card.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        JPanel txt = new JPanel();
-        txt.setOpaque(false);
-        txt.setLayout(new BoxLayout(txt, BoxLayout.Y_AXIS));
-        JLabel name = new JLabel(title);
-        name.setForeground(TEXT);
-        name.setFont(font(DISPLAY_FAMILY, Font.BOLD, 16));
-        name.setAlignmentX(Component.LEFT_ALIGNMENT);
-        JLabel st = new JLabel("Checking…");
-        st.setForeground(MUTED);
-        st.setFont(font(UI_FAMILY, Font.PLAIN, 12));
-        st.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JPanel txt = column();
+        JLabel name = label(title, TEXT, font(DISPLAY_FAMILY, Font.BOLD, 16));
+        JLabel st = label("Checking…", MUTED, font(UI_FAMILY, Font.PLAIN, 12));
         txt.add(name);
         txt.add(Box.createVerticalStrut(3));
         txt.add(st);
@@ -266,8 +233,7 @@ final class HomeTab {
             try { Bedrock.launch(family); app.log.append("Launching Bedrock (" + title + ")…\n"); }
             catch (Exception ex) { app.info("Couldn't launch Bedrock: " + ex.getMessage()); }
         });
-        JPanel east = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
-        east.setOpaque(false);
+        JPanel east = clear(new FlowLayout(FlowLayout.RIGHT, 0, 0));
         east.add(launch);
         card.add(east, BorderLayout.EAST);
 
@@ -296,8 +262,7 @@ final class HomeTab {
     JComponent buildPlayCard() {
         JPanel card = new JPanel(new BorderLayout(16, 0)) {
             @Override protected void paintComponent(Graphics g) {
-                Graphics2D g2 = (Graphics2D) g.create();
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                Graphics2D g2 = smooth(g);
                 g2.setColor(PANEL);
                 g2.fillRoundRect(0, 0, getWidth(), getHeight(), 16, 16);
                 // selected profile's background photo (cover-fit, clipped, with a dark overlay for text)
@@ -321,21 +286,10 @@ final class HomeTab {
         card.setMaximumSize(new Dimension(Integer.MAX_VALUE, 112));
         card.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        JPanel txt = new JPanel();
-        txt.setOpaque(false);
-        txt.setLayout(new BoxLayout(txt, BoxLayout.Y_AXIS));
-        JLabel lbl = new JLabel("SELECTED PROFILE");
-        lbl.setForeground(ACCENT);
-        lbl.setFont(font(DISPLAY_FAMILY, Font.BOLD, 12));
-        lbl.setAlignmentX(Component.LEFT_ALIGNMENT);
-        playCardName = new JLabel("—");
-        playCardName.setForeground(TEXT);
-        playCardName.setFont(font(DISPLAY_FAMILY, Font.BOLD, 26));
-        playCardName.setAlignmentX(Component.LEFT_ALIGNMENT);
-        playCardSub = new JLabel("");
-        playCardSub.setForeground(MUTED);
-        playCardSub.setFont(font(UI_FAMILY, Font.PLAIN, 13));
-        playCardSub.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JPanel txt = column();
+        JLabel lbl = label("SELECTED PROFILE", ACCENT, font(DISPLAY_FAMILY, Font.BOLD, 12));
+        playCardName = label("—", TEXT, font(DISPLAY_FAMILY, Font.BOLD, 26));
+        playCardSub = label("", MUTED, font(UI_FAMILY, Font.PLAIN, 13));
         txt.add(Box.createVerticalGlue());
         txt.add(lbl);
         txt.add(Box.createVerticalStrut(3));
@@ -347,8 +301,7 @@ final class HomeTab {
 
         JButton play = app.bigButton("Play");
         play.addActionListener(e -> app.gameRunner.onPlay());
-        JPanel east = new JPanel(new GridBagLayout());
-        east.setOpaque(false);
+        JPanel east = clear(new GridBagLayout());
         east.add(play);
         card.add(east, BorderLayout.EAST);
         playCard = card;
