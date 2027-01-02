@@ -79,7 +79,7 @@ Java can save the launcher's loaded code in `run\startup.jsa`, which makes it op
    java-options=-XX:SharedArchiveFile=$ROOTDIR\run\startup.jsa
    java-options=-Dreality.startup=$ROOTDIR\run\startup.jsa
    ```
-`startup.jsa` (about 25 MB) is made when the launcher closes the first time. `FastStart` deletes it when a jar in `app\` changed, because Java never replaces an old one itself. Installed and tested on Gavin's laptop on 2027-01-02: window after about 0.95 s instead of 1.3 s. `packageExe` with these options is not tested on Windows.
+`startup.jsa` (about 25 MB) is made when the launcher closes the first time. `FastStart` deletes it when a jar in `app\` changed, because Java never replaces an old one itself. After an update the file is only made again when the launcher closes the second time, so the first two starts are slower. Installed and tested on Gavin's laptop on 2027-01-02: window after about 0.95 s instead of 1.3 s. `packageExe` with these options is not tested on Windows.
 
 ### .iss template (recreate if scratchpad is gone)
 ```
