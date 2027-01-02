@@ -76,7 +76,8 @@ tasks.register('packageExe', Exec) {
             '--main-class', application.mainClass.get(),
             '--dest', out.absolutePath,
             // Java keeps the launcher's loaded code in run/startup.jsa, so it opens faster (see FastStart.java).
-            // That only works if Java's own copy (classes.jsa) is made too, and making it needs java.exe to stay in.
+            // That only works if Java's own copy (classes.jsa) is made too. Don't add --strip-native-commands:
+            // it removes java.exe, which the game and servers are started with.
             '--jlink-options', '--strip-debug --no-man-pages --no-header-files --generate-cds-archive',
             '--java-options', '-XX:+AutoCreateSharedArchive',
             '--java-options', '-XX:SharedArchiveFile=$ROOTDIR\\run\\startup.jsa',

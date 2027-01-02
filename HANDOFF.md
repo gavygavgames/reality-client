@@ -72,7 +72,7 @@ Steps:
 
 ### Faster start (new after 2.3)
 Java can save the launcher's loaded code in `run\startup.jsa`, which makes it open about a third faster. It needs two things that the installed app (and so the clean image) did not have in 2.3. Without them the launcher works the same, just without this extra speed. `gradlew packageExe` does both by itself. For the Inno Setup image, do this once:
-1. `runtime\bin\server\classes.jsa` must exist. Copy `java.exe` from a JDK with the SAME version as `runtime\release` says into `runtime\bin`, run `runtime\bin\java.exe -Xshare:dump`, then delete that `java.exe` again.
+1. `runtime\bin\server\classes.jsa` must exist. Make it with the app's own Java: `runtime\bin\java.exe -Xshare:dump`. Never remove `java.exe` from `runtime\bin`: the game and servers are started with it.
 2. `app\Reality Client.cfg`, under `[JavaOptions]`:
    ```
    java-options=-XX:+AutoCreateSharedArchive
