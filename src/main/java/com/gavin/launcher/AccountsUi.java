@@ -16,7 +16,6 @@ final class AccountsUi {
     final LauncherGui app;
     AccountsUi(LauncherGui app) { this.app = app; }
 
-    JLabel accountStatus;
     JButton signInOutButton;
     JComboBox<String> accountBox;
     JLabel accountPillAvatar, accountPillName;   // Dawn-style account picker pill
@@ -141,9 +140,6 @@ final class AccountsUi {
     void refreshAccount() {
         Config.Account a = app.config.activeAcct();
         boolean signed = a != null;
-        if (accountStatus != null)
-            accountStatus.setText(signed ? "   Active: " + a.name
-                                         : "   Not signed in");
         if (signInOutButton != null)
             signInOutButton.setText("Add account");
         updatingAccounts = true;
@@ -160,14 +156,6 @@ final class AccountsUi {
         if (app.homeTab.heroName != null) app.homeTab.heroName.setText(signed ? a.name : "Not signed in");
         if (accountPillName != null) accountPillName.setText(signed ? a.name : "Not signed in");
         loadAccountHeads();
-        updatingAccounts = true;
-        if (app.homeTab.heroAccountBox != null) {
-            app.homeTab.heroAccountBox.removeAllItems();
-            for (Config.Account acc : app.config.accounts) app.homeTab.heroAccountBox.addItem(acc.name);
-            app.homeTab.heroAccountBox.addItem("+ Sign in");
-            if (signed) app.homeTab.heroAccountBox.setSelectedItem(a.name);
-        }
-        updatingAccounts = false;
         app.homeTab.updateWelcome();
     }
 
@@ -331,10 +319,6 @@ final class AccountsUi {
     }
 
     void onSignIn() {     // adds a new account (uses the built-in app ID; no setup needed)
-        if (app.settingsTab.clientIdField != null) {
-            String typed = app.settingsTab.clientIdField.getText().trim();
-            if (!typed.isEmpty()) { app.config.azureClientId = typed; app.config.save(); }
-        }
         final String cid = app.clientId();
         if (signInOutButton != null) signInOutButton.setEnabled(false);
         new Thread(() -> {
@@ -358,7 +342,7 @@ final class AccountsUi {
             } catch (Exception ex) {
                 SwingUtilities.invokeLater(() -> { closeCodeDialog(); app.info("Sign-in failed: " + ex.getMessage()); });
             } finally {
-                SwingUtilities.invokeLater(() -> signInOutButton.setEnabled(true));
+                SwingUtilities.invokeLater(() -> { if (signInOutButton != null) signInOutButton.setEnabled(true); });
             }
         }, "ms-signin").start();
     }

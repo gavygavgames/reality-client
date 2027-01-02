@@ -63,8 +63,14 @@ final class WorldsTab {
         return root;
     }
 
+    /** Looks into a few worlds at a time, so a profile with many doesn't keep the whole disk busy. */
+    private static final java.util.concurrent.ExecutorService SLOW = java.util.concurrent.Executors.newFixedThreadPool(4,
+            Thread.ofPlatform().daemon().name("world-info").factory());
+    private volatile int listNo;
+
     void refreshWorlds() {
-        if (worldListHost == null) return;
+        if (worldListHost == null || !app.currentCard.equals("worlds")) return;    // showCard refreshes it when it's opened
+        listNo++;
         if (app.worldProfileBox != null) app.fillProfileBox(app.worldProfileBox);
         Config.Profile p = app.config.selected();
         worldHeading.setText("<html><b style='font-size:20px'>Worlds</b> &nbsp; "
@@ -76,9 +82,9 @@ final class WorldsTab {
             try (Stream<Path> s = Files.list(dir)) {
                 s.filter(Files::isDirectory)
                  .filter(x -> !x.getFileName().toString().startsWith("."))
-                 .sorted((a, b) -> Long.compare(LauncherGui.modMs(b), LauncherGui.modMs(a)))
                  .forEach(worlds::add);
             } catch (Exception ignored) { }
+            LauncherGui.newestFirst(worlds);
         }
         if (worlds.isEmpty()) {
             JLabel e = app.muted("No worlds yet — create one in-game and it'll show up here.");
@@ -214,10 +220,6 @@ final class WorldsTab {
         String initial = name.isBlank() ? "W" : name.substring(0, 1).toUpperCase();
         JLabel tile = new JLabel(new ImageIcon(app.makeLetterTile(initial, 40, GREEN_DK)));
         tile.setPreferredSize(new Dimension(44, 44));
-        try {
-            java.awt.image.BufferedImage icon = javax.imageio.ImageIO.read(world.resolve("icon.png").toFile());
-            if (icon != null) tile.setIcon(new ImageIcon(Gif.scaled(icon, 44, 44)));
-        } catch (Exception noPicture) { }
         cardP.add(tile, BorderLayout.WEST);
 
         JPanel txt = new JPanel();
@@ -231,9 +233,14 @@ final class WorldsTab {
         JLabel meta = app.muted("Last played " + played + "  ·  …");
         meta.setFont(font(DISPLAY_FAMILY, Font.PLAIN, 13));
         meta.setAlignmentX(Component.LEFT_ALIGNMENT);
-        // dirSize walks the whole world recursively — do it off the UI thread so big
-        // worlds don't freeze the Worlds tab, then fill in the size when ready.
-        new Thread(() -> {
+        // Reading the picture and adding up the size is slow for big worlds, so the row is shown first.
+        int list = listNo;
+        SLOW.execute(() -> {
+            if (list != listNo) return;     // not on the screen any more
+            try {
+                java.awt.image.BufferedImage icon = javax.imageio.ImageIO.read(world.resolve("icon.png").toFile());
+                if (icon != null) { ImageIcon small = new ImageIcon(Gif.scaled(icon, 44, 44)); SwingUtilities.invokeLater(() -> tile.setIcon(small)); }
+            } catch (Exception noPicture) { }
             WorldInfo info = WorldInfo.of(world);
             String about = (info.mode().isEmpty() ? "" : info.mode() + "  ·  ") + (info.version().isEmpty() ? "" : info.version() + "  ·  ");
             String size = LauncherGui.humanSize(LauncherGui.dirSize(world));
@@ -241,7 +248,7 @@ final class WorldsTab {
                 if (!info.name().isBlank() && !info.name().equals(name)) nameL.setText(info.name() + "  (" + name + ")");
                 meta.setText(about + "Last played " + played + "  ·  " + size);
             });
-        }, "world-size").start();
+        });
         txt.add(nameL); txt.add(Box.createVerticalStrut(2)); txt.add(meta);
         cardP.add(txt, BorderLayout.CENTER);
 

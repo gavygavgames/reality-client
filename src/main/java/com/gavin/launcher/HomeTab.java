@@ -22,7 +22,6 @@ final class HomeTab {
     JLabel homeWelcome;
     JLabel heroName;
     JLabel heroAvatar;
-    JComboBox<String> heroAccountBox;
     JLabel playAccountLabel;
 
     // =============================================================== Home card
@@ -68,7 +67,6 @@ final class HomeTab {
         homeWelcome.setForeground(new Color(255, 255, 255, 210));
         homeWelcome.setFont(font(UI_FAMILY, Font.PLAIN, 13));
         homeWelcome.setAlignmentX(Component.LEFT_ALIGNMENT);
-        heroAccountBox = null;   // replaced by the pill picker below
         heroMid.add(heroName);
         heroMid.add(Box.createVerticalStrut(2));
         heroMid.add(homeWelcome);
@@ -219,23 +217,6 @@ final class HomeTab {
         card.add(t);
         card.add(Box.createVerticalStrut(8));
         return card;
-    }
-
-    /** A "label: value" row for the At-a-glance card. */
-    JComponent statLine(String k, String v) {
-        JPanel row = new JPanel(new BorderLayout());
-        row.setOpaque(false);
-        row.setAlignmentX(Component.LEFT_ALIGNMENT);
-        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 24));
-        JLabel kl = new JLabel(k);
-        kl.setForeground(MUTED);
-        kl.setFont(font(UI_FAMILY, Font.PLAIN, 12));
-        JLabel vl = new JLabel(v);
-        vl.setForeground(TEXT);
-        vl.setFont(font(UI_FAMILY, Font.BOLD, 12));
-        row.add(kl, BorderLayout.WEST);
-        row.add(vl, BorderLayout.EAST);
-        return row;
     }
 
     // =============================================================== Bedrock

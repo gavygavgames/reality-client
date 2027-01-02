@@ -107,24 +107,6 @@ final class Versions {
         return firstReal != null ? firstReal : "26.2";
     }
 
-    /** Installed + online versions (snapshots filtered by the setting), newest first. */
-    List<String> versionChoices() {
-        Set<String> ids = new LinkedHashSet<>(Launcher.installedVersions());
-        synchronized (app.onlineCache) {
-            for (String v : app.onlineCache) {
-                boolean snap = v.contains("w") || v.contains("-pre") || v.contains("-rc") || v.contains("snapshot");
-                if (!snap || app.config.showSnapshots) ids.add(v);
-            }
-        }
-        return ids.stream().sorted(Versions::versionCompare).toList();
-    }
-
-    String versionDefault() {
-        List<String> c = versionChoices();
-        if (c.contains("26.2")) return "26.2";
-        return c.isEmpty() ? "26.2" : c.get(0);
-    }
-
     static int versionCompare(String a, String b) {
         String[] pa = a.split("[._\\- ]"), pb = b.split("[._\\- ]");
         for (int i = 0; i < Math.max(pa.length, pb.length); i++) {

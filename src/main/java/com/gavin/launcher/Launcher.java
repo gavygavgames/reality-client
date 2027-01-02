@@ -46,10 +46,13 @@ public final class Launcher {
     private static final String ASSET_HOST = "https://resources.download.minecraft.net/";
 
     private static final Gson GSON = new Gson();
-    private static final HttpClient HTTP = HttpClient.newBuilder()
-            .followRedirects(HttpClient.Redirect.NORMAL)
-            .connectTimeout(java.time.Duration.ofSeconds(10))
-            .build();
+    /** Made at the first download, because it takes long enough to notice when the window opens. */
+    private static final class Web {
+        static final HttpClient HTTP = HttpClient.newBuilder()
+                .followRedirects(HttpClient.Redirect.NORMAL)
+                .connectTimeout(java.time.Duration.ofSeconds(10))
+                .build();
+    }
 
     // Where everything lives (kept inside the project so it's easy to find / wipe).
     private static final Path ROOT = Path.of("run");
@@ -248,11 +251,6 @@ public final class Launcher {
 
     // --------------------------------------------------------------- install
 
-    /** Returns every release version id from Mojang, newest first (for the GUI dropdown). */
-    static List<String> onlineReleases() throws Exception {
-        return onlineVersions(false);
-    }
-
     /** Version ids from Mojang, newest first; includes snapshots when asked. */
     static List<String> onlineVersions(boolean includeSnapshots) throws Exception {
         JsonObject manifest = GSON.fromJson(getString(MANIFEST), JsonObject.class);
@@ -288,7 +286,7 @@ public final class Launcher {
     /** False only when Mojang's download server can't be reached at all. */
     static boolean hasInternet() throws InterruptedException {
         try {
-            HTTP.send(HttpRequest.newBuilder(URI.create(MANIFEST)).timeout(java.time.Duration.ofSeconds(15))
+            Web.HTTP.send(HttpRequest.newBuilder(URI.create(MANIFEST)).timeout(java.time.Duration.ofSeconds(15))
                     .method("HEAD", HttpRequest.BodyPublishers.noBody()).build(),
                     HttpResponse.BodyHandlers.discarding());
             return true;
@@ -761,7 +759,7 @@ public final class Launcher {
         HttpRequest req = HttpRequest.newBuilder(URI.create(url))
                 .header("User-Agent", "GavinLauncher/1.0")
                 .GET().build();
-        HttpResponse<byte[]> resp = HTTP.send(req, HttpResponse.BodyHandlers.ofByteArray());
+        HttpResponse<byte[]> resp = Web.HTTP.send(req, HttpResponse.BodyHandlers.ofByteArray());
         if (resp.statusCode() != 200) {
             throw new RuntimeException("HTTP " + resp.statusCode() + " for " + url);
         }
@@ -773,7 +771,7 @@ public final class Launcher {
         HttpRequest req = HttpRequest.newBuilder(URI.create(url)).timeout(java.time.Duration.ofSeconds(30))
                 .header("User-Agent", "GavinLauncher/1.0").header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(json)).build();
-        HttpResponse<String> resp = HTTP.send(req, HttpResponse.BodyHandlers.ofString());
+        HttpResponse<String> resp = Web.HTTP.send(req, HttpResponse.BodyHandlers.ofString());
         if (resp.statusCode() == 404) return null;
         if (resp.statusCode() != 200) throw new RuntimeException("HTTP " + resp.statusCode() + " for " + url);
         return resp.body();

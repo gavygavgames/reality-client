@@ -462,14 +462,9 @@ public final class Mods {
 
     /** The mod's own icon image (from its fabric.mod.json "icon"), or null. */
     public static java.awt.image.BufferedImage iconImage(Path jar) {
+        JsonObject mod = readModJson(jar);
+        if (mod == null || !mod.has("icon") || mod.get("icon").isJsonNull()) return null;
         try (ZipFile zf = new ZipFile(jar.toFile())) {
-            ZipEntry mj = zf.getEntry("fabric.mod.json");
-            if (mj == null) return null;
-            JsonObject mod;
-            try (InputStream in = zf.getInputStream(mj)) {
-                mod = GSON.fromJson(new String(in.readAllBytes(), StandardCharsets.UTF_8), JsonObject.class);
-            }
-            if (mod == null || !mod.has("icon") || mod.get("icon").isJsonNull()) return null;
             JsonElement ic = mod.get("icon");
             String iconPath;
             if (ic.isJsonPrimitive()) iconPath = ic.getAsString();

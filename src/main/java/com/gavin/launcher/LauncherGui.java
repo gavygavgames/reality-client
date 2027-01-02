@@ -100,6 +100,7 @@ public final class LauncherGui {
     JLabel crumbLabel;
 
     public static void launch() {
+        Thread.ofPlatform().daemon().name("warm-up").start(Theme::warmUp);      // while the window is being made
         SwingUtilities.invokeLater(() -> new LauncherGui().build());
     }
 
@@ -164,7 +165,7 @@ public final class LauncherGui {
     /** Fills the window with the sidebar, the screens and the bar at the bottom, in the colours and fonts of now. */
     private void fillWindow() {
         cardLayout = new CardLayout();
-        cards = new BackgroundPanel(cardLayout);
+        cards = new JPanel(cardLayout);
         // Build only the Home card now; the rest build the first time they're opened (faster startup).
         cards.add(pad(homeTab.buildHomeCard()), "home");
         builtCards.add("home");
@@ -224,7 +225,7 @@ public final class LauncherGui {
             SharedFolders.linkAll(config);
             SwingUtilities.invokeLater(contentTab::refreshMods);
         }, "share-folders").start();
-        new Thread(() -> Fabric.saveMissingProfiles(config), "save-fabric").start();
+        new Thread(() -> { Fabric.saveMissingProfiles(config); FastStart.dropOldFile(); }, "save-fabric").start();
         if (config.backupWorlds) backupAllWorlds();
         new Thread(() -> RealityModUpdates.refresh(ProfileWizard.REALITY_MODS_DIR), "reality-mod-updates").start();
     }
@@ -277,6 +278,7 @@ public final class LauncherGui {
             try { servers.join(); } catch (InterruptedException ignored) { }
             try {
                 last.run();
+                SwingUtilities.invokeAndWait(() -> { wait.dispose(); frame.setVisible(false); });
                 System.exit(0);
             } catch (Exception ex) {
                 SwingUtilities.invokeLater(() -> { wait.dispose(); frame.setEnabled(true); info("Update failed: " + ex.getMessage()); });
@@ -784,6 +786,13 @@ public final class LauncherGui {
 
     static long modMs(Path p) {
         try { return Files.getLastModifiedTime(p).toMillis(); } catch (Exception e) { return 0; }
+    }
+
+    /** Sorts files by date. Every date is read once, not again for each comparison. */
+    static void newestFirst(List<Path> files) {
+        java.util.Map<Path, Long> time = new java.util.HashMap<>();
+        for (Path f : files) time.put(f, modMs(f));
+        files.sort(java.util.Comparator.comparing(time::get, java.util.Comparator.reverseOrder()));
     }
 
     static String ago(Path p) {

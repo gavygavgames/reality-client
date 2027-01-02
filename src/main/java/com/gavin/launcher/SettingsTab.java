@@ -3,7 +3,6 @@ package com.gavin.launcher;
 import javax.swing.*;
 import java.awt.*;
 import java.io.File;
-import java.nio.file.Files;
 import java.util.Set;
 
 import static com.gavin.launcher.Theme.*;
@@ -13,7 +12,6 @@ final class SettingsTab {
     final LauncherGui app;
     SettingsTab(LauncherGui app) { this.app = app; }
 
-    JTextField clientIdField;
     JLabel settingsSkinPreview;
 
     // ============================================================ SETTINGS tab

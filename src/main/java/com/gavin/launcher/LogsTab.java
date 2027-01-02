@@ -96,12 +96,8 @@ final class LogsTab {
             } catch (Exception ignored) { }
         }
         // latest.log pinned to the top, then newest-modified first
-        files.sort((a, b) -> {
-            boolean la = a.getFileName().toString().equalsIgnoreCase("latest.log");
-            boolean lb = b.getFileName().toString().equalsIgnoreCase("latest.log");
-            if (la != lb) return la ? -1 : 1;
-            return Long.compare(LauncherGui.modMs(b), LauncherGui.modMs(a));
-        });
+        LauncherGui.newestFirst(files);
+        files.sort(java.util.Comparator.comparing(f -> !f.getFileName().toString().equalsIgnoreCase("latest.log")));
         if (files.isEmpty()) {
             JLabel e = app.muted("No logs");
             e.setAlignmentX(Component.LEFT_ALIGNMENT);

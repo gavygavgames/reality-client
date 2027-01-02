@@ -265,8 +265,8 @@ final class ContentTab {
     enum Kind { MOD, RESOURCEPACK, SHADER }
     static final class CItem {
         Path file; Kind kind; boolean enabled;
-        String id = "", name = "", author = "", version = "", source = "";
-        BufferedImage icon;
+        String id = "", name = "", version = "", source = "";
+        ImageIcon icon;
     }
 
     static String kindLabel(Kind k) {
@@ -283,9 +283,7 @@ final class ContentTab {
         return switch (k) { case MOD -> "mods"; case RESOURCEPACK -> "resourcepacks"; case SHADER -> "shaderpacks"; };
     }
 
-    /** Scan the active profile's mods/resourcepacks/shaderpacks folders into one list. */
-    List<CItem> scanContent() { return scanContent(app.gameDir()); }
-
+    /** A profile's mods, resource packs and shaders in one list. */
     List<CItem> scanContent(Path base) {
         List<CItem> out = new ArrayList<>();
         scanInto(out, base.resolve("mods"), Kind.MOD);
@@ -298,31 +296,44 @@ final class ContentTab {
     void scanInto(List<CItem> out, Path dir, Kind kind) {
         if (!Files.isDirectory(dir)) return;
         try (Stream<Path> s = Files.list(dir)) {
-            s.filter(x -> !x.getFileName().toString().startsWith(".")).forEach(x -> {
-                String n = x.getFileName().toString();
-                boolean disabled = n.endsWith(".disabled");
-                if (kind == Kind.MOD) {
-                    if (!(n.endsWith(".jar") || n.endsWith(".jar.disabled"))) return;
-                } else {
-                    boolean ok = n.endsWith(".zip") || n.endsWith(".zip.disabled") || Files.isDirectory(x);
-                    if (!ok) return;
-                }
-                CItem it = new CItem();
-                it.file = x; it.kind = kind; it.enabled = !disabled;
-                if (kind == Kind.MOD) {
-                    it.id = Mods.modId(x);
-                    it.name = Mods.modName(x);
-                    it.author = Mods.modAuthor(x);
-                    it.version = Mods.modVersion(x);
-                    it.source = ProfileWizard.isRealityMod(it.id) ? "Reality Client" : Mods.modSource(x);
-                    it.icon = Mods.iconImage(x);
-                } else {
-                    it.name = n.replace(".disabled", "").replaceAll("\\.zip$", "");
-                    it.source = Files.isDirectory(x) ? "Folder" : "Local";
-                }
-                out.add(it);
-            });
+            List<Path> files = s.filter(f -> isContent(f, kind)).toList();
+            out.addAll(files.parallelStream().map(f -> read(f, kind)).toList());      // opening jars is slow, so several at once
         } catch (Exception ignored) { }
+    }
+
+    private static boolean isContent(Path f, Kind kind) {
+        String n = f.getFileName().toString();
+        if (n.startsWith(".")) return false;
+        if (kind == Kind.MOD) return n.endsWith(".jar") || n.endsWith(".jar.disabled");
+        return n.endsWith(".zip") || n.endsWith(".zip.disabled") || Files.isDirectory(f);
+    }
+
+    private CItem read(Path f, Kind kind) {
+        String n = f.getFileName().toString();
+        CItem it = new CItem();
+        it.file = f; it.kind = kind; it.enabled = !n.endsWith(".disabled");
+        it.name = n.replaceAll("\\.disabled$", "").replaceAll("\\.(zip|jar)$", "");
+        if (kind != Kind.MOD) {
+            it.source = Files.isDirectory(f) ? "Folder" : "Local";
+            return it;
+        }
+        try {
+            it.id = Mods.modId(f);
+            it.version = Mods.modVersion(f);
+            it.source = ProfileWizard.isRealityMod(it.id) ? "Reality Client" : Mods.modSource(f);
+            it.name = Mods.modName(f);
+            it.icon = iconOf(f);
+        } catch (RuntimeException strangeInfo) { }     // still shown, by its file name
+        return it;
+    }
+
+    private static final int ICON = 36;
+    private final java.util.Map<String, java.util.Optional<ImageIcon>> ownIcons = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** A mod's own picture at the size of the list, or null. Remembered until the jar changes. */
+    private ImageIcon iconOf(Path jar) {
+        return ownIcons.computeIfAbsent(jar + "|" + LauncherGui.modMs(jar), k -> java.util.Optional.ofNullable(Mods.iconImage(jar))
+                .map(img -> new ImageIcon(img.getScaledInstance(ICON, ICON, Image.SCALE_SMOOTH)))).orElse(null);
     }
 
     void refreshMods() {
@@ -403,7 +414,7 @@ final class ContentTab {
         cardP.setMaximumSize(new Dimension(Integer.MAX_VALUE, 64));
 
         JLabel tile = it.icon != null
-                ? new JLabel(new ImageIcon(it.icon.getScaledInstance(36, 36, Image.SCALE_SMOOTH)))
+                ? new JLabel(it.icon)
                 : new JLabel(new ImageIcon(app.makeLetterTile(
                         it.name.isBlank() ? "?" : it.name.substring(0, 1).toUpperCase(), 36,
                         disabled ? new Color(0x55585F) : kindColor(it.kind))));
@@ -743,12 +754,6 @@ final class ContentTab {
         refreshMods();
     }
 
-    void addMod() {
-        File[] sel = app.pickFilesNative("Add mod jars", true, "jar");
-        if (sel.length == 0) return;
-        copyJars(sel);
-    }
-
     void copyJars(File[] files) {
         try {
             Path dir = modsDir();
@@ -767,27 +772,6 @@ final class ContentTab {
         refreshMods();
     }
 
-    void toggleModFile(Path f) {
-        if (f == null) return;
-        try {
-            String n = f.getFileName().toString();
-            Path target = n.endsWith(".disabled")
-                    ? f.resolveSibling(n.replace(".jar.disabled", ".jar"))
-                    : f.resolveSibling(n + ".disabled");
-            Files.move(f, target, StandardCopyOption.REPLACE_EXISTING);
-        } catch (Exception ex) {
-            app.info("Couldn't toggle mod: " + ex.getMessage());
-        }
-        refreshMods();
-    }
-
-    void removeModFile(Path f) {
-        if (f == null) return;
-        if (!app.confirm("Remove " + Mods.displayName(f) + "?")) return;
-        try { Files.deleteIfExists(f); } catch (Exception ex) { app.info("Couldn't remove: " + ex.getMessage()); }
-        refreshMods();
-    }
-
     /**
      * "Open folder": opens File Explorer straight at the folder for the tab you're on
      * (Mods tab -> mods, Resource Packs -> resourcepacks, Shaders -> shaderpacks,
@@ -798,17 +782,8 @@ final class ContentTab {
             case "Mods" -> app.openSub("mods");
             case "Resource Packs" -> app.openSub("resourcepacks");
             case "Shaders" -> app.openSub("shaderpacks");
-            default -> openModsFolder();
+            default -> app.openFolderPath(app.gameDir());
         }
     }
 
-    /** Opens the active profile's whole folder (worlds, mods, config, resourcepacks). */
-    void openModsFolder() {
-        try {
-            Path dir = LauncherGui.ROOT.resolve(app.config.selected().gameDir);
-            app.openFolderPath(dir);
-        } catch (Exception ex) {
-            app.info("Couldn't open folder: " + ex.getMessage());
-        }
-    }
 }

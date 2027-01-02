@@ -66,9 +66,7 @@ final class ScreenshotsTab {
         for (Path d : dirs) try (Stream<Path> s = Files.list(d)) {
             s.filter(f -> f.getFileName().toString().toLowerCase().endsWith(".png")).forEach(out::add);
         } catch (java.io.IOException ignored) { }
-        Map<Path, Long> time = new ConcurrentHashMap<>();
-        for (Path f : out) time.put(f, LauncherGui.modMs(f));
-        out.sort((a, b) -> Long.compare(time.get(b), time.get(a)));
+        LauncherGui.newestFirst(out);
         return out;
     }
 
