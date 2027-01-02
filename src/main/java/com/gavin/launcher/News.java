@@ -69,11 +69,9 @@ final class News {
             host.removeAll();
             host.setVisible(false);
         });
-        JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
-        right.setOpaque(false);
+        JPanel right = clear(new FlowLayout(FlowLayout.RIGHT, 0, 0));
         right.add(hide);
-        JPanel row = new JPanel(new BorderLayout(10, 0));
-        row.setOpaque(false);
+        JPanel row = clear(new BorderLayout(10, 0));
         row.add(card, BorderLayout.CENTER);
         row.add(right, BorderLayout.EAST);
         host.removeAll();

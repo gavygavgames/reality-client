@@ -2,13 +2,27 @@ package com.gavin.launcher;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
-
+import java.awt.Desktop;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.net.InetSocketAddress;
 import java.net.URI;
+import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.time.Duration;
+import java.util.Base64;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Microsoft / Xbox / Minecraft sign-in using the OAuth2 <b>device code flow</b>.
@@ -25,7 +39,7 @@ public final class Auth {
 
     private static final Gson GSON = new Gson();
     private static final HttpClient HTTP = HttpClient.newBuilder()
-            .connectTimeout(java.time.Duration.ofSeconds(10)).build();
+            .connectTimeout(Duration.ofSeconds(10)).build();
 
     private static final String DEVICE_CODE =
             "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode";
@@ -99,18 +113,18 @@ public final class Auth {
     // ------------------------------------------------------------- step 1: device code
 
     /** Changes the real skin of the account, for everyone to see. The picture must be a 64x64 or 64x32 PNG. */
-    static void setSkin(String mcToken, java.nio.file.Path png, boolean slim) throws Exception {
+    static void setSkin(String mcToken, Path png, boolean slim) throws Exception {
         String line = "----RealityClient" + Long.toHexString(System.nanoTime());
-        var body = new java.io.ByteArrayOutputStream();
+        var body = new ByteArrayOutputStream();
         body.write(("--" + line + "\r\nContent-Disposition: form-data; name=\"variant\"\r\n\r\n" + (slim ? "slim" : "classic")
                 + "\r\n--" + line + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"skin.png\"\r\nContent-Type: image/png\r\n\r\n").getBytes(StandardCharsets.UTF_8));
-        body.write(java.nio.file.Files.readAllBytes(png));
+        body.write(Files.readAllBytes(png));
         body.write(("\r\n--" + line + "--\r\n").getBytes(StandardCharsets.UTF_8));
         HttpResponse<String> r = HTTP.send(HttpRequest.newBuilder(URI.create("https://api.minecraftservices.com/minecraft/profile/skins"))
                 .header("Authorization", "Bearer " + mcToken).header("Content-Type", "multipart/form-data; boundary=" + line)
                 .POST(HttpRequest.BodyPublishers.ofByteArray(body.toByteArray())).build(), HttpResponse.BodyHandlers.ofString());
-        if (r.statusCode() == 429) throw new java.io.IOException("Minecraft says you changed it too often. Wait a minute and try again");
-        if (r.statusCode() / 100 != 2) throw new java.io.IOException("Minecraft didn't accept it (HTTP " + r.statusCode() + ")");
+        if (r.statusCode() == 429) throw new IOException("Minecraft says you changed it too often. Wait a minute and try again");
+        if (r.statusCode() / 100 != 2) throw new IOException("Minecraft didn't accept it (HTTP " + r.statusCode() + ")");
     }
 
     public static DeviceCode startDeviceCode(String clientId) throws Exception {
@@ -165,17 +179,17 @@ public final class Auth {
     public static Session signInInteractive(String clientId, Progress p) throws Exception {
         // PKCE verifier + challenge
         byte[] vb = new byte[64];
-        new java.security.SecureRandom().nextBytes(vb);
-        String verifier = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(vb);
-        String challenge = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(
-                java.security.MessageDigest.getInstance("SHA-256")
+        new SecureRandom().nextBytes(vb);
+        String verifier = Base64.getUrlEncoder().withoutPadding().encodeToString(vb);
+        String challenge = Base64.getUrlEncoder().withoutPadding().encodeToString(
+                MessageDigest.getInstance("SHA-256")
                         .digest(verifier.getBytes(StandardCharsets.US_ASCII)));
 
         com.sun.net.httpserver.HttpServer server =
-                com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+                com.sun.net.httpserver.HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         int port = server.getAddress().getPort();
         String redirect = "http://localhost:" + port;
-        java.util.concurrent.CompletableFuture<String> codeFuture = new java.util.concurrent.CompletableFuture<>();
+        CompletableFuture<String> codeFuture = new CompletableFuture<>();
 
         server.createContext("/", ex -> {
             String code = null, err = null;
@@ -184,7 +198,7 @@ public final class Auth {
                 int i = kv.indexOf('=');
                 if (i < 0) continue;
                 String k = kv.substring(0, i);
-                String val = java.net.URLDecoder.decode(kv.substring(i + 1), StandardCharsets.UTF_8);
+                String val = URLDecoder.decode(kv.substring(i + 1), StandardCharsets.UTF_8);
                 if (k.equals("code")) code = val;
                 else if (k.equals("error_description")) err = val;
                 else if (k.equals("error") && err == null) err = val;
@@ -214,12 +228,12 @@ public final class Auth {
                     + "&code_challenge=" + challenge
                     + "&code_challenge_method=S256";
             say(p, "Opening your browser — pick which Microsoft account to use…");
-            if (!java.awt.Desktop.isDesktopSupported()
-                    || !java.awt.Desktop.getDesktop().isSupported(java.awt.Desktop.Action.BROWSE)) {
+            if (!Desktop.isDesktopSupported()
+                    || !Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
                 throw new RuntimeException("no system browser");
             }
-            java.awt.Desktop.getDesktop().browse(URI.create(url));
-            String code = codeFuture.get(5, java.util.concurrent.TimeUnit.MINUTES);
+            Desktop.getDesktop().browse(URI.create(url));
+            String code = codeFuture.get(5, TimeUnit.MINUTES);
             JsonObject r = postForm(TOKEN, form(
                     "client_id", clientId,
                     "grant_type", "authorization_code",
@@ -241,7 +255,7 @@ public final class Auth {
     private static final long REMEMBER_MS = 12 * 3600_000L;
     private record Remembered(Session session, long until) { }
     /** Sign-ins by account name. Only in memory: closing the launcher forgets them. */
-    private static final java.util.Map<String, Remembered> REMEMBERED = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Map<String, Remembered> REMEMBERED = new ConcurrentHashMap<>();
 
     /** Signs in, or reuses a sign-in from the last 12 hours if Minecraft still accepts it. Keeps the account's token up to date. */
     static Session session(String clientId, Config.Account a, Progress p) throws Exception {

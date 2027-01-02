@@ -4,9 +4,9 @@ import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
+import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.net.InetAddress;
@@ -16,9 +16,15 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Properties;
+import java.util.Set;
+import java.util.concurrent.ConcurrentSkipListSet;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
+import java.util.zip.ZipFile;
 
 /**
  * Runs a Minecraft server on this PC: downloads the server jar (vanilla or Fabric),
@@ -46,7 +52,7 @@ public final class ServerHost {
     ServerHost(Path dir) { this.dir = dir; }
 
     // what the server is doing now, read from its console
-    final java.util.Set<String> players = new java.util.concurrent.ConcurrentSkipListSet<>(String.CASE_INSENSITIVE_ORDER);
+    final Set<String> players = new ConcurrentSkipListSet<>(String.CASE_INSENSITIVE_ORDER);
     volatile boolean ready;                  // finished starting
     volatile double msPerTick = -1;          // -1 = not known yet
     volatile String publicAddress = "";      // the tunnel's address, once it says so
@@ -58,7 +64,7 @@ public final class ServerHost {
     private volatile boolean finishing;      // ended, but its last backup isn't done
     private volatile Thread console;
     private volatile long askedTicks;
-    private volatile java.util.concurrent.CountDownLatch saved = new java.util.concurrent.CountDownLatch(1);
+    private volatile CountDownLatch saved = new CountDownLatch(1);
 
     static final int KEEP_BACKUPS = 5, BACKUP_HOURS = 6;
     private static final Pattern LINE = Pattern.compile("^\\[[^\\]]*] \\[Server thread/INFO](?: \\([^)]*\\))?: (?:System chat: )?(.*)$");
@@ -120,10 +126,10 @@ public final class ServerHost {
         boolean live = isRunning();
         try {
             if (live) {
-                saved = new java.util.concurrent.CountDownLatch(1);
+                saved = new CountDownLatch(1);
                 send("save-off");
                 send("save-all flush");
-                if (!saved.await(120, java.util.concurrent.TimeUnit.SECONDS)) throw new java.io.IOException("the server didn't finish saving");
+                if (!saved.await(120, TimeUnit.SECONDS)) throw new IOException("the server didn't finish saving");
             }
             if (!WorldBackups.changedSince(world, WorldBackups.zips(folder))) return "Nothing changed since the last backup.";
             WorldBackups.zip(world, folder, KEEP_BACKUPS);
@@ -221,7 +227,7 @@ public final class ServerHost {
         console = t;
         t.start();
         if (backupDir != null) Thread.ofVirtual().start(() -> {
-            try { while (!proc.waitFor(BACKUP_HOURS, java.util.concurrent.TimeUnit.HOURS)) backUpQuietly(onLine); }
+            try { while (!proc.waitFor(BACKUP_HOURS, TimeUnit.HOURS)) backUpQuietly(onLine); }
             catch (InterruptedException ignored) { }
         });
 
@@ -313,7 +319,7 @@ public final class ServerHost {
         if (p == null) return;
         send("stop");
         try {
-            if (!p.waitFor(90, java.util.concurrent.TimeUnit.SECONDS)) p.destroyForcibly();
+            if (!p.waitFor(90, TimeUnit.SECONDS)) p.destroyForcibly();
             if (console != null) console.join();       // until the last backup is done
         }
         catch (InterruptedException e) { p.destroyForcibly(); }
@@ -329,10 +335,10 @@ public final class ServerHost {
 
     /** Whether server.jar is this version and loader (it says so inside). Unknown jars are left as they are. */
     static boolean isServerJarFor(Path jar, String version, boolean fabric) {
-        try (var zip = new java.util.zip.ZipFile(jar.toFile())) {
+        try (var zip = new ZipFile(jar.toFile())) {
             var fabricInfo = zip.getEntry("install.properties");
             if (fabricInfo != null) {
-                java.util.Properties p = new java.util.Properties();
+                Properties p = new Properties();
                 try (var in = zip.getInputStream(fabricInfo)) { p.load(in); }
                 return fabric && version.equals(p.getProperty("game-version", version));
             }
@@ -356,7 +362,7 @@ public final class ServerHost {
     private static void writeServerProperties(Path dir, int port, String bindIp, Consumer<String> onLine) {
         try {
             Path pf = dir.resolve("server.properties");
-            java.util.Properties props = new java.util.Properties();
+            Properties props = new Properties();
             if (Files.exists(pf)) {
                 try (var in = Files.newInputStream(pf)) { props.load(in); }
             }

@@ -24,8 +24,7 @@ final class ModPage {
         root.setBackground(BG);
         d.setContentPane(root);
 
-        JPanel head = new JPanel(new BorderLayout(14, 0));
-        head.setOpaque(false);
+        JPanel head = clear(new BorderLayout(14, 0));
         JLabel icon = new JLabel(app.modrinthBrowser.placeholderIcon(64));
         app.modrinthBrowser.loadModIcon(r.iconUrl, 64, icon);
         head.add(icon, BorderLayout.WEST);
@@ -34,8 +33,7 @@ final class ModPage {
                 + String.format("%,d", r.downloads) + " downloads</font></html>");
         title.setForeground(TEXT);
         head.add(title, BorderLayout.CENTER);
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 10));
-        buttons.setOpaque(false);
+        JPanel buttons = clear(new FlowLayout(FlowLayout.RIGHT, 8, 10));
         JButton web = app.smallButton("Open website");
         web.addActionListener(e -> browse(app, "https://modrinth.com/project/" + r.slug));
         buttons.add(web);
@@ -65,8 +63,7 @@ final class ModPage {
         JScrollPane scroll = new JScrollPane(text);
         scroll.setBorder(BorderFactory.createLineBorder(LINE));
         scroll.getVerticalScrollBar().setUnitIncrement(18);
-        JPanel center = new JPanel(new BorderLayout(0, 10));
-        center.setOpaque(false);
+        JPanel center = clear(new BorderLayout(0, 10));
         center.add(strip, BorderLayout.NORTH);
         center.add(scroll, BorderLayout.CENTER);
         root.add(center, BorderLayout.CENTER);
@@ -83,7 +80,7 @@ final class ModPage {
                 for (String url : page.pictures().stream().limit(MAX_PICTURES).toList()) {
                     if (Thread.interrupted()) return;
                     BufferedImage img;
-                    try { img = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(Launcher.getBytes(url))); }
+                    try { img = Launcher.getImage(url); }
                     catch (InterruptedException closed) { return; }
                     catch (Exception unreadable) { continue; }
                     if (img == null) continue;

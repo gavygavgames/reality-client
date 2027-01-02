@@ -4,19 +4,37 @@ package com.gavin.launcher;
 import javax.imageio.ImageIO;
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
+import javax.swing.text.BadLocationException;
+import javax.swing.text.Document;
 import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.PrintStream;
+import java.lang.management.ManagementFactory;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.text.SimpleDateFormat;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 import static com.gavin.launcher.Theme.*;
@@ -66,7 +84,7 @@ public final class LauncherGui {
     JLabel avatar;
     JTextArea log;
     final StringBuilder logBuffer = new StringBuilder();  // console output waiting to be shown
-    javax.swing.Timer logFlushTimer;                      // batches appends so the game can't flood the UI
+    Timer logFlushTimer;                      // batches appends so the game can't flood the UI
     static final int LOG_MAX_CHARS = 200_000;             // cap the log pane so it never grows unbounded
     JProgressBar progress;
     int selProfile = 0;
@@ -75,17 +93,17 @@ public final class LauncherGui {
     boolean syncingProfileBox = false;   // guards the pickers during programmatic refill
 
     // multi-instance: which accounts/profiles are currently in-game
-    final java.util.Set<String> accountsInUse = new java.util.HashSet<>();
-    final java.util.Set<String> profilesRunning = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    final Set<String> accountsInUse = new HashSet<>();
+    final Set<String> profilesRunning = ConcurrentHashMap.newKeySet();
     /** Live launch threads by profile name, so Stop can cancel a launch still downloading. */
-    final java.util.Map<String, Thread> launchThreads = new java.util.concurrent.ConcurrentHashMap<>();
+    final Map<String, Thread> launchThreads = new ConcurrentHashMap<>();
     /** Cache of loaded profile banner images, keyed by file path (so paint isn't reloading from disk). */
-    final java.util.Map<String, java.awt.image.BufferedImage> bannerCache = new java.util.concurrent.ConcurrentHashMap<>();
+    final Map<String, BufferedImage> bannerCache = new ConcurrentHashMap<>();
     /** Banner paths that failed to load, so we don't retry them from disk on every repaint. */
-    final java.util.Set<String> bannerMisses = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    final Set<String> bannerMisses = ConcurrentHashMap.newKeySet();
     /** Lazy tab construction: builders for tabs not yet created, and the set already built. */
-    final java.util.Map<String, java.util.function.Supplier<JComponent>> cardBuilders = new java.util.HashMap<>();
-    final java.util.Set<String> builtCards = new java.util.HashSet<>();
+    final Map<String, Supplier<JComponent>> cardBuilders = new HashMap<>();
+    final Set<String> builtCards = new HashSet<>();
     int launchingCount = 0;
     JButton updateBtn;              // hidden until an update is found
     Updater.Update pendingUpdate;   // the available update, when any
@@ -94,12 +112,13 @@ public final class LauncherGui {
     CardLayout cardLayout;
     JPanel cards;
     final List<NavButton> navButtons = new ArrayList<>();
-    final java.util.Deque<String> navHistory = new java.util.ArrayDeque<>();
+    final Deque<String> navHistory = new ArrayDeque<>();
     String currentCard = "home";
     JButton backButton;
     JLabel crumbLabel;
 
     public static void launch() {
+        Thread.ofPlatform().daemon().name("warm-up").start(Theme::warmUp);      // while the window is being made
         SwingUtilities.invokeLater(() -> new LauncherGui().build());
     }
 
@@ -142,11 +161,11 @@ public final class LauncherGui {
         frame = new JFrame("Reality Client");
         frame.setIconImage(brandImage());
         frame.setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
-        frame.addWindowListener(new java.awt.event.WindowAdapter() {
-            @Override public void windowClosing(java.awt.event.WindowEvent e) { if (okToClose()) closeEverything(() -> { }); }
+        frame.addWindowListener(new WindowAdapter() {
+            @Override public void windowClosing(WindowEvent e) { if (okToClose()) closeEverything(() -> { }); }
         });
         // Bigger default window (clamped to the screen so it still fits small laptops).
-        java.awt.Dimension scr = java.awt.Toolkit.getDefaultToolkit().getScreenSize();
+        Dimension scr = Toolkit.getDefaultToolkit().getScreenSize();
         frame.setSize(Math.min(1180, scr.width - 80), Math.min(760, scr.height - 80));
         frame.setMinimumSize(new Dimension(780, 520));
         frame.setLocationRelativeTo(null);
@@ -164,7 +183,7 @@ public final class LauncherGui {
     /** Fills the window with the sidebar, the screens and the bar at the bottom, in the colours and fonts of now. */
     private void fillWindow() {
         cardLayout = new CardLayout();
-        cards = new BackgroundPanel(cardLayout);
+        cards = new JPanel(cardLayout);
         // Build only the Home card now; the rest build the first time they're opened (faster startup).
         cards.add(pad(homeTab.buildHomeCard()), "home");
         builtCards.add("home");
@@ -224,7 +243,7 @@ public final class LauncherGui {
             SharedFolders.linkAll(config);
             SwingUtilities.invokeLater(contentTab::refreshMods);
         }, "share-folders").start();
-        new Thread(() -> Fabric.saveMissingProfiles(config), "save-fabric").start();
+        new Thread(() -> { Fabric.saveMissingProfiles(config); FastStart.dropOldFile(); }, "save-fabric").start();
         if (config.backupWorlds) backupAllWorlds();
         new Thread(() -> RealityModUpdates.refresh(ProfileWizard.REALITY_MODS_DIR), "reality-mod-updates").start();
     }
@@ -277,6 +296,7 @@ public final class LauncherGui {
             try { servers.join(); } catch (InterruptedException ignored) { }
             try {
                 last.run();
+                SwingUtilities.invokeAndWait(() -> { wait.dispose(); frame.setVisible(false); });
                 System.exit(0);
             } catch (Exception ex) {
                 SwingUtilities.invokeLater(() -> { wait.dispose(); frame.setEnabled(true); info("Update failed: " + ex.getMessage()); });
@@ -290,12 +310,11 @@ public final class LauncherGui {
         for (String s : serversTab.busyServers()) open.add("Server: " + s);
         if (open.isEmpty()) return true;
         Object[] options = {"Close everything", "Cancel"};
-        JOptionPane pane = new JOptionPane("Do you really want to close Reality Client?\n"
+        Object answer = ask("Do you really want to close Reality Client?\n"
                 + "It will close all your running instances:\n\n• " + String.join("\n• ", open)
                 + "\n\nWorlds are saved first, which can take a moment.",
-                JOptionPane.WARNING_MESSAGE, JOptionPane.DEFAULT_OPTION, null, options, options[1]);
-        showTop(pane, "Close Reality Client?");
-        return options[0].equals(pane.getValue());
+                JOptionPane.WARNING_MESSAGE, "Close Reality Client?", options, options[1]);
+        return options[0].equals(answer);
     }
 
     /** Download the update's installer and run it, then quit so it can replace the app. */
@@ -319,7 +338,7 @@ public final class LauncherGui {
     void maybeScreenshot() {
         String path = System.getenv("RC_SHOT");
         if (path == null || path.isBlank()) return;
-        javax.swing.Timer t = new javax.swing.Timer(1100, e -> {
+        Timer t = new Timer(1100, e -> {
             try {
                 BufferedImage img = new BufferedImage(Math.max(1, frame.getWidth()),
                         Math.max(1, frame.getHeight()), BufferedImage.TYPE_INT_RGB);
@@ -416,23 +435,10 @@ public final class LauncherGui {
         logo.setBorder(new EmptyBorder(4, 6, 18, 0));
         side.add(logo);
 
-        side.add(navButton("Play", "home"));
-        side.add(Box.createVerticalStrut(4));
-        side.add(navButton("Profiles", "profiles"));
-        side.add(Box.createVerticalStrut(4));
-        side.add(navButton("Content", "mods"));
-        side.add(Box.createVerticalStrut(4));
-        side.add(navButton("Wardrobe", "wardrobe"));
-        side.add(Box.createVerticalStrut(4));
-        side.add(navButton("Worlds", "worlds"));
-        side.add(Box.createVerticalStrut(4));
-        side.add(navButton("Screenshots", "screenshots"));
-        side.add(Box.createVerticalStrut(4));
-        side.add(navButton("Logs", "logs"));
-        side.add(Box.createVerticalStrut(4));
-        side.add(navButton("Server", "server"));
-        side.add(Box.createVerticalStrut(4));
-        side.add(navButton("Settings", "settings"));
+        for (String card : List.of("home", "profiles", "mods", "wardrobe", "worlds", "screenshots", "logs", "server", "settings")) {
+            if (!card.equals("home")) side.add(Box.createVerticalStrut(4));
+            side.add(navButton(card.equals("server") ? "Server" : cardTitle(card), card));
+        }
 
         side.add(Box.createVerticalGlue());
 
@@ -451,8 +457,8 @@ public final class LauncherGui {
         JLabel caret = new JLabel(new GlyphIcon("chevron", 12));   // hints this switches accounts
         caret.setForeground(MUTED);
         chip.add(caret, BorderLayout.EAST);
-        chip.addMouseListener(new java.awt.event.MouseAdapter() {
-            public void mouseClicked(java.awt.event.MouseEvent e) {
+        chip.addMouseListener(new MouseAdapter() {
+            public void mouseClicked(MouseEvent e) {
                 if (config.accounts.isEmpty()) {
                     accountsUi.onSignIn();
                 } else {
@@ -507,9 +513,9 @@ public final class LauncherGui {
         backButton.setFont(font(DISPLAY_FAMILY, Font.BOLD, 13));
         backButton.setContentAreaFilled(true);
         backButton.addActionListener(e -> goBack());
-        backButton.addMouseListener(new java.awt.event.MouseAdapter() {
-            public void mouseEntered(java.awt.event.MouseEvent e) { if (backButton.isEnabled()) backButton.setBackground(SELHOVER); }
-            public void mouseExited(java.awt.event.MouseEvent e)  { backButton.setBackground(SEL); }
+        backButton.addMouseListener(new MouseAdapter() {
+            public void mouseEntered(MouseEvent e) { if (backButton.isEnabled()) backButton.setBackground(SELHOVER); }
+            public void mouseExited(MouseEvent e)  { backButton.setBackground(SEL); }
         });
 
         crumbLabel = new JLabel("Play");
@@ -532,7 +538,6 @@ public final class LauncherGui {
             case "screenshots": return "Screenshots";
             case "logs":     return "Logs";
             case "server":   return "Host Server";
-            case "bedrock":  return "Bedrock";
             case "settings": return "Settings";
             default:         return card;
         }
@@ -561,7 +566,7 @@ public final class LauncherGui {
     /** Build a tab the first time it's opened (lazy construction for faster startup). */
     void ensureCardBuilt(String card) {
         if (builtCards.contains(card)) return;
-        java.util.function.Supplier<JComponent> builder = cardBuilders.get(card);
+        Supplier<JComponent> builder = cardBuilders.get(card);
         if (builder == null) return;
         cards.add(pad(builder.get()), card);
         builtCards.add(card);
@@ -604,8 +609,7 @@ public final class LauncherGui {
     JComponent badge(String text, Color bg, Color fg) {
         JLabel l = new JLabel(text) {
             @Override protected void paintComponent(Graphics g) {
-                Graphics2D g2 = (Graphics2D) g.create();
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                Graphics2D g2 = smooth(g);
                 g2.setColor(bg);
                 g2.fillRoundRect(0, 0, getWidth(), getHeight(), 10, 10);
                 g2.dispose();
@@ -653,6 +657,13 @@ public final class LauncherGui {
         return box;
     }
 
+    JComponent profilePicker(JComboBox<String> box) {
+        JPanel p = clear(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        p.add(muted("Profile"));
+        p.add(box);
+        return p;
+    }
+
     void fillProfileBox(JComboBox<String> box) {
         syncingProfileBox = true;
         box.removeAllItems();
@@ -669,7 +680,7 @@ public final class LauncherGui {
             // treats that as a literal name pattern and hides every file (only folders show).
             // FilenameFilter is honoured on macOS/Linux and ignored on Windows, so on Windows
             // all files show and we validate the extension after the pick instead.
-            final java.util.Set<String> set = new java.util.HashSet<>();
+            final Set<String> set = new HashSet<>();
             for (String e : exts) set.add("." + e.toLowerCase());
             fd.setFilenameFilter((dir, name) -> {
                 String n = name.toLowerCase();
@@ -694,7 +705,7 @@ public final class LauncherGui {
      * anything else (webp, jpg, bmp…) is re-encoded from the already-decoded image so Minecraft
      * — which only reads PNG — gets valid pixels, not raw bytes under a .png name.
      */
-    void writeStaticPng(File src, BufferedImage img, Path dest) throws java.io.IOException {
+    void writeStaticPng(File src, BufferedImage img, Path dest) throws IOException {
         if (src.getName().toLowerCase().endsWith(".png")) {
             Files.copy(src.toPath(), dest, StandardCopyOption.REPLACE_EXISTING);
         } else {
@@ -751,31 +762,27 @@ public final class LauncherGui {
 
     // -------------------------------------------------- content tab helpers
 
-    /** A rounded PANEL-coloured card background (shared by pack/world rows). */
-    JPanel roundCard(boolean highlight) {
-        JPanel cardP = new JPanel() {
+    /** A rounded card in the panel colour, with an outline when border isn't null. */
+    JPanel roundCard(Color border) {
+        JPanel card = new JPanel() {
             @Override protected void paintComponent(Graphics g) {
-                Graphics2D g2 = (Graphics2D) g.create();
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                Graphics2D g2 = smooth(g);
                 g2.setColor(PANEL);
                 g2.fillRoundRect(0, 0, getWidth(), getHeight(), 14, 14);
-                if (highlight) {
-                    g2.setStroke(new BasicStroke(1.5f)); g2.setColor(ACCENT);
-                    g2.drawRoundRect(1, 1, getWidth() - 3, getHeight() - 3, 14, 14);
-                }
+                if (border != null) outline(g2, this, border, 1.5f, 14);
                 g2.dispose();
             }
         };
-        cardP.setOpaque(false);
-        cardP.setAlignmentX(Component.LEFT_ALIGNMENT);
-        return cardP;
+        card.setOpaque(false);
+        card.setAlignmentX(Component.LEFT_ALIGNMENT);
+        return card;
     }
 
     /** The most memory a game or server may get: what this computer has, minus 2 GB for everything else. */
     static final int MAX_RAM_GB = maxRamGb();
     private static int maxRamGb() {
         try {
-            long bytes = ((com.sun.management.OperatingSystemMXBean) java.lang.management.ManagementFactory.getOperatingSystemMXBean()).getTotalMemorySize();
+            long bytes = ((com.sun.management.OperatingSystemMXBean) ManagementFactory.getOperatingSystemMXBean()).getTotalMemorySize();
             return (int) Math.max(2, Math.min(32, Math.round(bytes / (double) (1L << 30)) - 2));
         } catch (Throwable unknown) { return 16; }
     }
@@ -786,10 +793,25 @@ public final class LauncherGui {
         try { return Files.getLastModifiedTime(p).toMillis(); } catch (Exception e) { return 0; }
     }
 
+    static void onType(JTextField field, Runnable changed) {
+        field.getDocument().addDocumentListener(new DocumentListener() {
+            public void insertUpdate(DocumentEvent e) { changed.run(); }
+            public void removeUpdate(DocumentEvent e) { changed.run(); }
+            public void changedUpdate(DocumentEvent e) { }
+        });
+    }
+
+    /** Sorts files by date. Every date is read once, not again for each comparison. */
+    static void newestFirst(List<Path> files) {
+        Map<Path, Long> time = new HashMap<>();
+        for (Path f : files) time.put(f, modMs(f));
+        files.sort(Comparator.comparing(time::get, Comparator.reverseOrder()));
+    }
+
     static String ago(Path p) {
         long t = modMs(p);
         if (t <= 0) return "unknown";
-        return new java.text.SimpleDateFormat("MMM d, yyyy").format(new java.util.Date(t));
+        return new SimpleDateFormat("MMM d, yyyy").format(new java.util.Date(t));
     }
 
     static String humanSize(long b) {
@@ -816,7 +838,7 @@ public final class LauncherGui {
         if (!Files.exists(p)) return;
         try (Stream<Path> s = Files.walk(p)) {
             IOException failed = null;
-            for (Path x : s.sorted(java.util.Comparator.reverseOrder()).toList()) {
+            for (Path x : s.sorted(Comparator.reverseOrder()).toList()) {
                 try { Files.deleteIfExists(x); } catch (IOException e) { if (failed == null) failed = e; }
             }
             if (failed != null) throw new IOException("a file is in use. Close Minecraft and try again", failed);
@@ -828,19 +850,15 @@ public final class LauncherGui {
     JLabel muted(String t) { JLabel l = new JLabel(t); l.setForeground(MUTED); return l; }
 
     JPanel row() {
-        JPanel p = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
-        p.setOpaque(false);
+        JPanel p = clear(new FlowLayout(FlowLayout.LEFT, 8, 4));
         p.setAlignmentX(Component.LEFT_ALIGNMENT);
         p.setMaximumSize(new Dimension(Integer.MAX_VALUE, 42));
         return p;
     }
 
     JLabel heading(String title, String sub) {
-        JLabel l = new JLabel("<html><b style='font-size:20px'>" + title
-                + "</b> &nbsp; <font color='" + hex(MUTED) + "' style='font-size:13px'>" + sub + "</font></html>");
-        l.setForeground(TEXT);
-        l.setFont(font(DISPLAY_FAMILY, Font.PLAIN, 15));
-        l.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JLabel l = label("<html><b style='font-size:20px'>" + title
+                + "</b> &nbsp; <font color='" + hex(MUTED) + "' style='font-size:13px'>" + sub + "</font></html>", TEXT, font(DISPLAY_FAMILY, Font.PLAIN, 15));
         return l;
     }
 
@@ -866,6 +884,30 @@ public final class LauncherGui {
         d.toFront();
         d.setVisible(true);
         d.dispose();
+    }
+
+    /** Asks something with its own buttons. Returns the one that was pressed, or something else when it was closed. */
+    Object ask(Object body, int type, String title, Object[] buttons, Object first) {
+        JOptionPane pane = new JOptionPane(body, type, JOptionPane.DEFAULT_OPTION, null, buttons, first);
+        showTop(pane, title);
+        return pane.getValue();
+    }
+
+    void showRunning() {
+        int n = profilesRunning.size();
+        if (runningLabel != null) runningLabel.setText(n == 0 ? "No running instances" : n + (n == 1 ? " running instance" : " running instances"));
+    }
+
+    interface Work { String run() throws Exception; }
+
+    /** Runs something slow in the background, then does "after" and shows what the work returned. */
+    void work(String name, Work w, Runnable after) {
+        new Thread(() -> {
+            String msg;
+            try { msg = w.run(); } catch (Exception ex) { msg = "That didn't work: " + ex.getMessage() + "."; }
+            String done = msg;
+            SwingUtilities.invokeLater(() -> { after.run(); info(done); });
+        }, name).start();
     }
 
     void info(String msg) {
@@ -899,7 +941,7 @@ public final class LauncherGui {
 
         // Drain the buffer into the log pane in one batch a few times a second, on the
         // EDT. The UI stays responsive no matter how much the game prints.
-        logFlushTimer = new javax.swing.Timer(120, e -> flushLog());
+        logFlushTimer = new Timer(120, e -> flushLog());
         logFlushTimer.start();
     }
 
@@ -913,10 +955,10 @@ public final class LauncherGui {
             logBuffer.setLength(0);
         }
         log.append(chunk);
-        javax.swing.text.Document doc = log.getDocument();
+        Document doc = log.getDocument();
         int over = doc.getLength() - LOG_MAX_CHARS;
         if (over > 0) {
-            try { doc.remove(0, over); } catch (javax.swing.text.BadLocationException ignored) { }
+            try { doc.remove(0, over); } catch (BadLocationException ignored) { }
         }
         log.setCaretPosition(log.getDocument().getLength());
     }

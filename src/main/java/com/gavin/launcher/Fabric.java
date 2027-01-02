@@ -4,11 +4,12 @@ import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.Callable;
 
 /**
  * Fabric support: turns a vanilla version into a modded one so a profile's
@@ -75,7 +76,7 @@ public final class Fabric {
         if (!Files.exists(saved)) throw new Launcher.NotDownloadedException("Fabric for " + mcVersion);
         try {
             return readSpec(GSON.fromJson(Files.readString(saved), JsonObject.class));
-        } catch (java.io.IOException e) {
+        } catch (IOException e) {
             throw new Launcher.NotDownloadedException("Fabric for " + mcVersion);
         }
     }
@@ -96,7 +97,7 @@ public final class Fabric {
 
         // libraries: {"name":"group:artifact:version[:classifier]","url":"https://maven…/"}
         List<String> cp = new ArrayList<>();
-        List<java.util.concurrent.Callable<?>> downloads = new ArrayList<>();
+        List<Callable<?>> downloads = new ArrayList<>();
         for (JsonElement e : profile.getAsJsonArray("libraries")) {
             JsonObject lib = e.getAsJsonObject();
             String name = lib.get("name").getAsString();

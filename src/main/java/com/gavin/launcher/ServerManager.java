@@ -5,6 +5,7 @@ import java.awt.*;
 import java.awt.datatransfer.StringSelection;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -27,8 +28,7 @@ final class ServerManager {
     private Timer timer;
 
     JComponent buttons() {
-        JPanel row = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        row.setOpaque(false);
+        JPanel row = clear(new FlowLayout(FlowLayout.LEFT, 8, 0));
         button(row, "Settings", s -> ServerProps.edit(tab.app, s.name, tab.serverDir(s), tab.busy(s.name)));
         button(row, "Mods", this::mods);
         button(row, "Players", this::players);
@@ -44,8 +44,7 @@ final class ServerManager {
     }
 
     JComponent sidePanel() {
-        JPanel side = new JPanel(new BorderLayout(0, 8));
-        side.setOpaque(false);
+        JPanel side = clear(new BorderLayout(0, 8));
         side.setPreferredSize(new Dimension(210, 10));
         status = new JLabel("Stopped");
         status.setForeground(TEXT);
@@ -146,9 +145,8 @@ final class ServerManager {
     }
 
     private Object choose(JComponent form, String title, Object... options) {
-        JOptionPane pane = new JOptionPane(form, JOptionPane.PLAIN_MESSAGE, JOptionPane.DEFAULT_OPTION, null, options, options[options.length - 1]);
-        tab.app.showTop(pane, title);
-        return pane.getValue();
+        Object answer = tab.app.ask(form, JOptionPane.PLAIN_MESSAGE, title, options, options[options.length - 1]);
+        return answer;
     }
 
     // ------------------------------------------------------------- address
@@ -208,7 +206,7 @@ final class ServerManager {
     }
 
     private void addFiles(Config.Server s, Path dir) {
-        for (java.io.File f : tab.app.pickFilesNative("Add mods to " + s.name, true, "jar")) {
+        for (File f : tab.app.pickFilesNative("Add mods to " + s.name, true, "jar")) {
             if (!f.getName().toLowerCase().endsWith(".jar")) continue;
             try {
                 Files.createDirectories(dir);

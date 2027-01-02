@@ -2,9 +2,12 @@ package com.gavin.launcher;
 
 import javax.swing.*;
 import java.awt.*;
+import java.awt.event.FocusAdapter;
+import java.awt.event.FocusEvent;
 import java.io.File;
-import java.nio.file.Files;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 
 import static com.gavin.launcher.Theme.*;
 
@@ -13,15 +16,12 @@ final class SettingsTab {
     final LauncherGui app;
     SettingsTab(LauncherGui app) { this.app = app; }
 
-    JTextField clientIdField;
     JLabel settingsSkinPreview;
 
     // ============================================================ SETTINGS tab
 
     JComponent buildSettingsTab() {
-        JPanel root = new JPanel();
-        root.setOpaque(false);
-        root.setLayout(new BoxLayout(root, BoxLayout.Y_AXIS));
+        JPanel root = column();
         root.add(app.heading("Settings", "Saved to run/launcher.json."));
         root.add(Box.createVerticalStrut(12));
 
@@ -113,8 +113,8 @@ final class SettingsTab {
         JTextField javaField = new JTextField(app.config.javaPath, 24);
         javaField.setMaximumSize(new Dimension(320, 30));
         javaField.putClientProperty("JTextField.placeholderText", "Bundled JDK (leave empty)");
-        javaField.addFocusListener(new java.awt.event.FocusAdapter() {
-            public void focusLost(java.awt.event.FocusEvent e) {
+        javaField.addFocusListener(new FocusAdapter() {
+            public void focusLost(FocusEvent e) {
                 app.config.javaPath = javaField.getText().trim(); app.config.save();
                 Launcher.javaOverride = app.config.javaPath;
             }
@@ -158,7 +158,7 @@ final class SettingsTab {
         root.add(Box.createVerticalStrut(8));
         JPanel accentRow = app.row();
         accentRow.add(app.muted("Accent colour"));
-        for (java.util.Map.Entry<String, Integer> e : ACCENTS.entrySet()) accentRow.add(accentSwatch(e.getKey(), e.getValue()));
+        for (Map.Entry<String, Integer> e : ACCENTS.entrySet()) accentRow.add(accentSwatch(e.getKey(), e.getValue()));
         root.add(accentRow);
         root.add(app.muted("Picking a theme sets its own accent colour. You can change it after."));
 
@@ -213,11 +213,7 @@ final class SettingsTab {
 
         root.add(Box.createVerticalStrut(10));
 
-        JScrollPane sp = new JScrollPane(root);
-        sp.setOpaque(false);
-        sp.getViewport().setOpaque(false);
-        sp.setBorder(null);
-        sp.getVerticalScrollBar().setUnitIncrement(16);
+        JScrollPane sp = scroll(root);
         sp.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
         return sp;
     }
@@ -251,7 +247,7 @@ final class SettingsTab {
             if (app.config.javaByVersion.isEmpty()) {
                 list.add(new JLabel("  No per-version Java set — all versions use the Settings / bundled Java."));
             } else {
-                for (java.util.Map.Entry<String, String> en : new java.util.TreeMap<>(app.config.javaByVersion).entrySet()) {
+                for (Map.Entry<String, String> en : new TreeMap<>(app.config.javaByVersion).entrySet()) {
                     JPanel r = new JPanel(new BorderLayout(8, 0));
                     r.add(new JLabel("  " + en.getKey()), BorderLayout.WEST);
                     r.add(new JLabel(en.getValue()), BorderLayout.CENTER);

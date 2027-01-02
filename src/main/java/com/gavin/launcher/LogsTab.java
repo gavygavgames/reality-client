@@ -3,12 +3,16 @@ package com.gavin.launcher;
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
 import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.stream.Stream;
+import java.util.zip.GZIPInputStream;
 
 import static com.gavin.launcher.Theme.*;
 
@@ -23,21 +27,14 @@ final class LogsTab {
     // ------------------------------------------------------------- Logs tab
 
     JComponent buildLogsTab() {
-        JPanel root = new JPanel(new BorderLayout(10, 10));
-        root.setOpaque(false);
+        JPanel root = clear(new BorderLayout(10, 10));
         logHeading = app.heading("Logs", "Game logs for the active profile.");
 
-        JPanel controls = new JPanel(new BorderLayout(10, 0));
-        controls.setOpaque(false);
+        JPanel controls = clear(new BorderLayout(10, 0));
         controls.setBorder(new EmptyBorder(10, 0, 4, 0));
-        JPanel lleft = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        lleft.setOpaque(false);
-        lleft.add(app.muted("Profile"));
         app.logProfileBox = app.makeProfileBox(this::refreshLogs);
-        lleft.add(app.logProfileBox);
-        controls.add(lleft, BorderLayout.WEST);
-        JPanel toolbar = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        toolbar.setOpaque(false);
+        controls.add(app.profilePicker(app.logProfileBox), BorderLayout.WEST);
+        JPanel toolbar = clear(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         JButton open = app.smallButton("Open folder");
         JButton refreshB = app.smallButton("Refresh");
         open.addActionListener(e -> app.openSub("logs"));
@@ -45,15 +42,12 @@ final class LogsTab {
         toolbar.add(open); toolbar.add(refreshB);
         controls.add(toolbar, BorderLayout.EAST);
 
-        JPanel north = new JPanel(new BorderLayout());
-        north.setOpaque(false);
+        JPanel north = clear(new BorderLayout());
         north.add(logHeading, BorderLayout.NORTH);
         north.add(controls, BorderLayout.SOUTH);
         root.add(north, BorderLayout.NORTH);
 
-        logListHost = new JPanel();
-        logListHost.setOpaque(false);
-        logListHost.setLayout(new BoxLayout(logListHost, BoxLayout.Y_AXIS));
+        logListHost = column();
         JScrollPane listScroll = new JScrollPane(logListHost);
         listScroll.setBorder(BorderFactory.createLineBorder(LINE));
         listScroll.getViewport().setBackground(PANEL);
@@ -62,10 +56,7 @@ final class LogsTab {
 
         logView = new JTextArea();
         logView.setEditable(false);
-        logView.setBackground(PANEL);
-        logView.setForeground(TEXT);
-        logView.setFont(font(Font.MONOSPACED, Font.PLAIN, 12));
-        logView.setBorder(new EmptyBorder(8, 10, 8, 10));
+        app.serversTab.style(logView);
         logViewScroll = new JScrollPane(logView);
         logViewScroll.setBorder(BorderFactory.createLineBorder(LINE));
         logViewScroll.getViewport().setBackground(PANEL);
@@ -96,12 +87,8 @@ final class LogsTab {
             } catch (Exception ignored) { }
         }
         // latest.log pinned to the top, then newest-modified first
-        files.sort((a, b) -> {
-            boolean la = a.getFileName().toString().equalsIgnoreCase("latest.log");
-            boolean lb = b.getFileName().toString().equalsIgnoreCase("latest.log");
-            if (la != lb) return la ? -1 : 1;
-            return Long.compare(LauncherGui.modMs(b), LauncherGui.modMs(a));
-        });
+        LauncherGui.newestFirst(files);
+        files.sort(Comparator.comparing(f -> !f.getFileName().toString().equalsIgnoreCase("latest.log")));
         if (files.isEmpty()) {
             JLabel e = app.muted("No logs");
             e.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -125,27 +112,19 @@ final class LogsTab {
         card.setAlignmentX(Component.LEFT_ALIGNMENT);
         card.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
 
-        JPanel txt = new JPanel();
-        txt.setOpaque(false);
-        txt.setLayout(new BoxLayout(txt, BoxLayout.Y_AXIS));
-        JLabel name = new JLabel(f.getFileName().toString());
-        name.setForeground(TEXT);
-        name.setFont(font(UI_FAMILY, Font.BOLD, 13));
-        name.setAlignmentX(Component.LEFT_ALIGNMENT);
-        JLabel size = app.muted(LauncherGui.humanSize(LauncherGui.dirSize(f)));
-        size.setFont(font(UI_FAMILY, Font.PLAIN, 11));
-        size.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JPanel txt = column();
+        JLabel name = label(f.getFileName().toString(), TEXT, font(UI_FAMILY, Font.BOLD, 13));
+        JLabel size = label(LauncherGui.humanSize(LauncherGui.dirSize(f)), MUTED, font(UI_FAMILY, Font.PLAIN, 11));
         txt.add(name); txt.add(size);
         card.add(txt, BorderLayout.CENTER);
 
-        card.addMouseListener(new java.awt.event.MouseAdapter() {
-            public void mouseClicked(java.awt.event.MouseEvent e) { loadLog(f); }
-            public void mouseEntered(java.awt.event.MouseEvent e) { card.setBackground(SELHOVER); }
-            public void mouseExited(java.awt.event.MouseEvent e) { card.setBackground(SEL); }
+        card.addMouseListener(new MouseAdapter() {
+            public void mouseClicked(MouseEvent e) { loadLog(f); }
+            public void mouseEntered(MouseEvent e) { card.setBackground(SELHOVER); }
+            public void mouseExited(MouseEvent e) { card.setBackground(SEL); }
         });
 
-        JPanel wrap = new JPanel(new BorderLayout());
-        wrap.setOpaque(false);
+        JPanel wrap = clear(new BorderLayout());
         wrap.setBorder(new EmptyBorder(3, 3, 3, 3));
         wrap.add(card, BorderLayout.CENTER);
         wrap.setMaximumSize(new Dimension(Integer.MAX_VALUE, 60));
@@ -162,8 +141,8 @@ final class LogsTab {
             try {
                 byte[] raw;
                 if (f.getFileName().toString().toLowerCase().endsWith(".gz")) {
-                    try (java.util.zip.GZIPInputStream in =
-                                 new java.util.zip.GZIPInputStream(Files.newInputStream(f))) {
+                    try (GZIPInputStream in =
+                                 new GZIPInputStream(Files.newInputStream(f))) {
                         raw = in.readAllBytes();
                     }
                 } else {

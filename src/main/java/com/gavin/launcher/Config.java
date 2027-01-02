@@ -3,12 +3,17 @@ package com.gavin.launcher;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.annotations.JsonAdapter;
-
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 
 /**
  * Launcher settings + profiles, saved to {@code run/launcher.json} so everything
@@ -33,7 +38,7 @@ public final class Config {
     // ---- launcher preferences (Settings tab) ----
     public int defaultRamMb = 4096;        // default RAM for new profiles
     public String javaPath = "";           // override java executable (folder or java(.exe)); empty = bundled JDK
-    public java.util.Map<String, String> javaByVersion = new java.util.HashMap<>(); // per-MC-version Java path
+    public Map<String, String> javaByVersion = new HashMap<>(); // per-MC-version Java path
     public String accentColor = "";        // theme accent hex e.g. "EF4444"; empty = default red
     public String theme = "default";       // "default" or "pixel" (Pixel-Art font theme)
     public String colorTheme = "";         // one of Theme.themeNames(); empty = Reality red
@@ -57,7 +62,7 @@ public final class Config {
 
     public List<Profile> profiles = new ArrayList<>();
     /** Mods that are turned on or off together: group name to mod ids. */
-    public java.util.Map<String, java.util.Set<String>> modGroups = null;
+    public Map<String, Set<String>> modGroups = null;
 
     // ---- hosted servers (Dawn-style local hosting) ----
     public List<Server> servers = new ArrayList<>();
@@ -104,7 +109,7 @@ public final class Config {
         public String javaPath = "";       // optional Java override for this version (empty = default/bundled)
         public String bannerPath = "";     // optional custom banner image shown on the profile card
         public String category = "Java";   // Java | Bedrock | Custom | Server | Modpack — Profiles-tab filter
-        public java.util.Set<String> lockedMods = new java.util.TreeSet<>();   // mod ids that are never updated
+        public Set<String> lockedMods = new TreeSet<>();   // mod ids that are never updated
         public String javaArgs = "";       // extra Java options for this profile
         public String color = "";          // card colour as hex; empty = the theme colour
         public long playedMs = 0;          // time played, counted since 2.3
@@ -222,18 +227,18 @@ public final class Config {
     // ------------------------------------------------------------- helpers
 
     private void ensureDefaults() {
-        if (javaByVersion == null) javaByVersion = new java.util.HashMap<>();
-        if (modGroups == null) { modGroups = new java.util.LinkedHashMap<>(); ModGroups.addDefaults(modGroups); }
+        if (javaByVersion == null) javaByVersion = new HashMap<>();
+        if (modGroups == null) { modGroups = new LinkedHashMap<>(); ModGroups.addDefaults(modGroups); }
         if (profiles.isEmpty()) {
             profiles.add(new Profile("Main", "26.2", "vanilla", 4096));
         }
         for (Profile p : profiles) {
             if (p.name == null) p.name = "Profile";
-            if (p.lockedMods == null) p.lockedMods = new java.util.TreeSet<>();
+            if (p.lockedMods == null) p.lockedMods = new TreeSet<>();
             if (p.javaArgs == null) p.javaArgs = "";
             if (p.color == null) p.color = "";
             try { if (p.gameDir != null) Path.of(p.gameDir); }
-            catch (java.nio.file.InvalidPathException bad) { p.gameDir = null; }   // made by 2.3 or older from a name like "PvP: 1"
+            catch (InvalidPathException bad) { p.gameDir = null; }   // made by 2.3 or older from a name like "PvP: 1"
             if (p.gameDir == null || p.gameDir.isBlank()) p.gameDir = freeGameDir(p.name, false);
         }
         for (Server s : servers) if (s.publicAddress == null) s.publicAddress = "";

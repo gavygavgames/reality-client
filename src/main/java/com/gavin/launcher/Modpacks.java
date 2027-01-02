@@ -3,7 +3,6 @@ package com.gavin.launcher;
 import com.google.gson.Gson;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
 import java.awt.*;
@@ -13,6 +12,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -155,7 +155,7 @@ final class Modpacks {
             Path dest = inside(dir, e.getName().substring(folder.length()));
             if (isOthersFile(dest)) continue;
             Files.createDirectories(dest.getParent());
-            try (InputStream in = zip.getInputStream(e)) { Files.copy(in, dest, java.nio.file.StandardCopyOption.REPLACE_EXISTING); }
+            try (InputStream in = zip.getInputStream(e)) { Files.copy(in, dest, StandardCopyOption.REPLACE_EXISTING); }
         }
     }
 

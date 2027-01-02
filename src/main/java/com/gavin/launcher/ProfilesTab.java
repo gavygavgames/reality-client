@@ -4,14 +4,22 @@ import javax.imageio.ImageIO;
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
 import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.awt.geom.RoundRectangle2D;
 import java.awt.image.BufferedImage;
 import java.io.File;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Stream;
 
 import static com.gavin.launcher.Theme.*;
@@ -29,16 +37,13 @@ final class ProfilesTab {
     // =========================================================== PROFILES tab
 
     JComponent buildProfilesTab() {
-        JPanel root = new JPanel(new BorderLayout(10, 10));
-        root.setOpaque(false);
+        JPanel root = clear(new BorderLayout(10, 10));
 
-        JPanel top = new JPanel();
-        top.setOpaque(false);
-        top.setLayout(new BoxLayout(top, BoxLayout.Y_AXIS));
+
+        JPanel top = column();
 
         // heading row with a green "New profile" on the right
-        JPanel headRow = new JPanel(new BorderLayout());
-        headRow.setOpaque(false);
+        JPanel headRow = clear(new BorderLayout());
         headRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, 44));
         headRow.add(app.heading("Profiles", "Pick a profile and hit Play. Drag cards to reorder them."), BorderLayout.WEST);
         RoundButton newProf = new RoundButton("+ New profile", GREEN);
@@ -46,8 +51,7 @@ final class ProfilesTab {
         newProf.setFont(font(DISPLAY_FAMILY, Font.BOLD, 14));
         newProf.setPreferredSize(new Dimension(150, 38));
         newProf.addActionListener(e -> app.profileWizard.newProfileWizard());
-        JPanel newWrap = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
-        newWrap.setOpaque(false);
+        JPanel newWrap = clear(new FlowLayout(FlowLayout.RIGHT, 0, 0));
         JButton modpack = app.smallButton("+ Modpack");
         modpack.setToolTipText("Install a modpack from Modrinth as a new profile");
         modpack.addActionListener(e -> app.modrinthBrowser.browse(ModrinthBrowser.Type.MODPACK));
@@ -63,28 +67,18 @@ final class ProfilesTab {
         profileSearch.putClientProperty("JTextField.placeholderText", "Search profiles…");
         profileSearch.setMaximumSize(new Dimension(Integer.MAX_VALUE, 34));
         profileSearch.setAlignmentX(Component.LEFT_ALIGNMENT);
-        profileSearch.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
-            public void insertUpdate(javax.swing.event.DocumentEvent e) { refreshProfiles(); }
-            public void removeUpdate(javax.swing.event.DocumentEvent e) { refreshProfiles(); }
-            public void changedUpdate(javax.swing.event.DocumentEvent e) { refreshProfiles(); }
-        });
+        LauncherGui.onType(profileSearch, this::refreshProfiles);
         top.add(profileSearch);
         top.add(Box.createVerticalStrut(8));
         top.add(buildProfileCatBar());
         root.add(top, BorderLayout.NORTH);
 
-        profileCardHost = new JPanel(new WrapLayout(FlowLayout.LEFT, 12, 12));
-        profileCardHost.setOpaque(false);
-        JScrollPane sc = new JScrollPane(profileCardHost);
-        sc.setOpaque(false);
-        sc.getViewport().setOpaque(false);
-        sc.setBorder(null);
-        sc.getVerticalScrollBar().setUnitIncrement(16);
+        profileCardHost = clear(new WrapLayout(FlowLayout.LEFT, 12, 12));
+        JScrollPane sc = scroll(profileCardHost);
         sc.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
         root.add(sc, BorderLayout.CENTER);
 
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        buttons.setOpaque(false);
+        JPanel buttons = clear(new FlowLayout(FlowLayout.LEFT, 8, 0));
         JButton edit = app.smallButton("Edit");
         JButton dup = app.smallButton("Duplicate");
         JButton del = app.smallButton("Delete");
@@ -132,7 +126,7 @@ final class ProfilesTab {
     }
 
     /** Card colours to pick from; the default follows the theme. */
-    static final java.util.Map<String, String> COLORS = new java.util.LinkedHashMap<>();
+    static final Map<String, String> COLORS = new LinkedHashMap<>();
     static {
         String[] c = {"Default", "", "Orange", "F97316", "Yellow", "EAB308", "Green", "22C55E", "Teal", "14B8A6",
                 "Blue", "3B82F6", "Purple", "A855F7", "Pink", "EC4899", "Grey", "6B7280"};
@@ -163,9 +157,8 @@ final class ProfilesTab {
         form.add(new JLabel("To")); form.add(to);
         form.add(keys); form.add(video);
         Object[] options = {"Copy", "Cancel"};
-        JOptionPane pane = new JOptionPane(form, JOptionPane.PLAIN_MESSAGE, JOptionPane.DEFAULT_OPTION, null, options, options[0]);
-        app.showTop(pane, "Copy settings");
-        if (!options[0].equals(pane.getValue())) return;
+        Object answer = app.ask(form, JOptionPane.PLAIN_MESSAGE, "Copy settings", options, options[0]);
+        if (!options[0].equals(answer)) return;
         Config.Profile a = all.get(from.getSelectedIndex()), b = all.get(to.getSelectedIndex());
         if (a == b) { app.info("Pick two different profiles."); return; }
         if (!keys.isSelected() && !video.isSelected()) { app.info("Tick keybinds, video settings or both."); return; }
@@ -203,12 +196,11 @@ final class ProfilesTab {
     private Object deleteChoice(Config.Profile p) {
         boolean ours = ownsItsFolder(p);
         Object[] options = ours ? new Object[]{KEEP_FILES, REMOVE_FILES, "Cancel"} : new Object[]{KEEP_FILES, "Cancel"};
-        JOptionPane pane = new JOptionPane("Delete profile \"" + p.name + "\"?\n\n" + (ours
+        Object answer = app.ask("Delete profile \"" + p.name + "\"?\n\n" + (ours
                 ? "Its files are its worlds, mods and settings. Shared packs and screenshots always stay."
                 : "Its folder is used by another launcher or profile too, so the files stay."),
-                JOptionPane.QUESTION_MESSAGE, JOptionPane.DEFAULT_OPTION, null, options, "Cancel");
-        app.showTop(pane, "Delete profile");
-        return KEEP_FILES.equals(pane.getValue()) || REMOVE_FILES.equals(pane.getValue()) ? pane.getValue() : null;
+                JOptionPane.QUESTION_MESSAGE, "Delete profile", options, "Cancel");
+        return KEEP_FILES.equals(answer) || REMOVE_FILES.equals(answer) ? answer : null;
     }
 
     boolean ownsItsFolder(Config.Profile p) {
@@ -219,17 +211,17 @@ final class ProfilesTab {
 
     private static Path folderOf(Config.Profile p) { return LauncherGui.ROOT.resolve(p.gameDir).toAbsolutePath().normalize(); }
 
-    void removeFiles(Config.Profile p) throws java.io.IOException {
+    void removeFiles(Config.Profile p) throws IOException {
         SharedFolders.unlinkProfile(folderOf(p));
         try { Trash.move(folderOf(p)); }
-        catch (java.io.IOException ex) { SharedFolders.linkProfile(p); throw ex; }
+        catch (IOException ex) { SharedFolders.linkProfile(p); throw ex; }
     }
 
     /** Lists the save points of a profile's mods and settings, to go back to one or make a new one. */
     void undoDialog(Config.Profile p) {
         Path dir = LauncherGui.ROOT.resolve(p.gameDir);
         List<ProfileSnapshots.Snapshot> all = ProfileSnapshots.list(dir);
-        java.text.SimpleDateFormat when = new java.text.SimpleDateFormat("MMM d, h:mm a");
+        SimpleDateFormat when = new SimpleDateFormat("MMM d, h:mm a");
         JList<String> list = new JList<>(all.stream().map(s -> when.format(new java.util.Date(s.time())) + "   " + s.label()).toArray(String[]::new));
         list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         if (!all.isEmpty()) list.setSelectedIndex(0);
@@ -240,22 +232,17 @@ final class ProfilesTab {
         sc.setPreferredSize(new Dimension(460, 180));
         form.add(sc, BorderLayout.CENTER);
         Object[] options = all.isEmpty() ? new Object[]{"Make a save point", "Close"} : new Object[]{"Go back", "Make a save point", "Close"};
-        JOptionPane pane = new JOptionPane(form, JOptionPane.PLAIN_MESSAGE, JOptionPane.DEFAULT_OPTION, null, options, "Close");
-        app.showTop(pane, "Undo changes");
-        boolean back = "Go back".equals(pane.getValue());
-        if (!back && !"Make a save point".equals(pane.getValue())) return;
+        Object answer = app.ask(form, JOptionPane.PLAIN_MESSAGE, "Undo changes", options, "Close");
+        boolean back = "Go back".equals(answer);
+        if (!back && !"Make a save point".equals(answer)) return;
         if (back && app.profilesRunning.contains(p.name)) { app.info("Close Minecraft (" + p.name + ") first."); return; }
         if (back && list.getSelectedIndex() < 0) { app.info("Pick a save point first."); return; }
         ProfileSnapshots.Snapshot to = back ? all.get(list.getSelectedIndex()) : null;
-        new Thread(() -> {
-            String msg;
-            try {
-                if (back) { ProfileSnapshots.restore(dir, to); msg = p.name + " is back to \"" + to.label() + "\"."; }
-                else { ProfileSnapshots.take(dir, "Saved by you"); msg = "Save point made for " + p.name + "."; }
-            } catch (Exception ex) { msg = "That didn't work: " + ex.getMessage() + "."; }
-            String done = msg;
-            SwingUtilities.invokeLater(() -> { refreshProfiles(); app.info(done); });
-        }, "undo-profile").start();
+        app.work("undo-profile", () -> {
+            if (back) { ProfileSnapshots.restore(dir, to); return p.name + " is back to \"" + to.label() + "\"."; }
+            ProfileSnapshots.take(dir, "Saved by you");
+            return "Save point made for " + p.name + ".";
+        }, this::refreshProfiles);
     }
 
     void setActiveProfile(int i) {
@@ -289,7 +276,7 @@ final class ProfilesTab {
             // Copy everything that makes a profile feel the same — server list (servers.dat),
             // options/keybinds, mods, config and packs — but skip the big worlds folder and
             // regenerable caches/logs so duplicating stays fast.
-            java.util.Set<String> skip = java.util.Set.of("saves", "logs", "logs.old", "crash-reports", ".fabric", "downloads", ".last-mod-update");
+            Set<String> skip = Set.of("saves", "logs", "logs.old", "crash-reports", ".fabric", "downloads", ".last-mod-update");
             try {
                 Files.createDirectories(to);
                 if (Files.isDirectory(from)) {
@@ -324,8 +311,8 @@ final class ProfilesTab {
         } catch (Exception ignored) { }
     }
 
-    private final java.util.Map<String, Gif> gifBanners = new java.util.concurrent.ConcurrentHashMap<>();
-    private final Set<String> gifLoading = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final Map<String, Gif> gifBanners = new ConcurrentHashMap<>();
+    private final Set<String> gifLoading = ConcurrentHashMap.newKeySet();
     private Timer gifTimer;
 
     /** The banner to draw now: the current picture of a GIF, or the still image. */
@@ -363,13 +350,13 @@ final class ProfilesTab {
 
     /** Loads (and caches) a profile's custom banner image, or null if none / unreadable.
      *  Misses are remembered too, so a broken path isn't re-read from disk every repaint. */
-    java.awt.image.BufferedImage stillImage(String path) {
+    BufferedImage stillImage(String path) {
         if (path == null || path.isBlank() || app.bannerMisses.contains(path)) return null;
-        java.awt.image.BufferedImage img = app.bannerCache.get(path);
+        BufferedImage img = app.bannerCache.get(path);
         if (img != null) return img;
         try {
             File f = new File(path);
-            img = f.exists() ? javax.imageio.ImageIO.read(f) : null;
+            img = f.exists() ? ImageIO.read(f) : null;
         } catch (Exception e) { img = null; }
         if (img != null) app.bannerCache.put(path, img); else app.bannerMisses.add(path);
         return img;
@@ -405,36 +392,28 @@ final class ProfilesTab {
 
         JPanel cardP = new JPanel(new BorderLayout(14, 0)) {
             @Override protected void paintComponent(Graphics g) {
-                Graphics2D g2 = (Graphics2D) g.create();
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                Graphics2D g2 = smooth(g);
                 g2.setColor(sel ? SEL : (hov[0] ? SELHOVER : PANEL));
                 g2.fillRoundRect(0, 0, getWidth(), getHeight(), 14, 14);
                 // custom banner image (cover-fit, clipped to the rounded card) + dark overlay for text
-                java.awt.image.BufferedImage banner = bannerFor(p.bannerPath);
+                BufferedImage banner = bannerFor(p.bannerPath);
                 if (banner != null) {
-                    java.awt.Shape oldClip = g2.getClip();
-                    g2.clip(new java.awt.geom.RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), 14, 14));
-                    double sc = Math.max(getWidth() / (double) banner.getWidth(),
-                            getHeight() / (double) banner.getHeight());
-                    int bw = (int) (banner.getWidth() * sc), bh = (int) (banner.getHeight() * sc);
-                    g2.drawImage(banner, (getWidth() - bw) / 2, (getHeight() - bh) / 2, bw, bh, null);
+                    Shape oldClip = g2.getClip();
+                    g2.clip(new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), 14, 14));
+                    cover(g2, banner, this);
                     g2.setPaint(new GradientPaint(0, 0, new Color(0, 0, 0, 205),
                             getWidth(), 0, new Color(0, 0, 0, 90)));
                     g2.fillRect(0, 0, getWidth(), getHeight());
                     g2.setClip(oldClip);
                 }
                 if (running) {                     // green glow like Dawn
-                    g2.setStroke(new BasicStroke(2f));
-                    g2.setColor(GREEN);
-                    g2.drawRoundRect(1, 1, getWidth() - 3, getHeight() - 3, 14, 14);
+                    outline(g2, this, GREEN, 2f, 14);
                 } else if (active) {
                     g2.setColor(ACCENT);
                     g2.fillRoundRect(0, 6, 5, getHeight() - 12, 4, 4);
                     if (sel) { g2.setStroke(new BasicStroke(1.5f)); g2.drawRoundRect(1, 1, getWidth() - 3, getHeight() - 3, 14, 14); }
                 } else if (sel) {
-                    g2.setStroke(new BasicStroke(1.5f));
-                    g2.setColor(ACCENT);
-                    g2.drawRoundRect(1, 1, getWidth() - 3, getHeight() - 3, 14, 14);
+                    outline(g2, this, ACCENT, 1.5f, 14);
                 }
                 g2.dispose();
             }
@@ -449,8 +428,7 @@ final class ProfilesTab {
         final String initial = p.name.isBlank() ? "?" : p.name.substring(0, 1).toUpperCase();
         JComponent tile = new JComponent() {
             @Override protected void paintComponent(Graphics g) {
-                Graphics2D g2 = (Graphics2D) g.create();
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                Graphics2D g2 = smooth(g);
                 g2.setPaint(new GradientPaint(0, 0, colorOf(p).brighter(), 0, getHeight(), colorOf(p).darker()));
                 g2.fillRoundRect(0, 0, getWidth(), getHeight(), 12, 12);
                 g2.setColor(Color.WHITE);
@@ -464,13 +442,8 @@ final class ProfilesTab {
         tile.setPreferredSize(new Dimension(50, 50));
         cardP.add(tile, BorderLayout.WEST);
 
-        JPanel txt = new JPanel();
-        txt.setOpaque(false);
-        txt.setLayout(new BoxLayout(txt, BoxLayout.Y_AXIS));
-        JLabel name = new JLabel(p.name);
-        name.setForeground(TEXT);
-        name.setFont(font(DISPLAY_FAMILY, Font.BOLD, 17));
-        name.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JPanel txt = column();
+        JLabel name = label(p.name, TEXT, font(DISPLAY_FAMILY, Font.BOLD, 17));
         String loaderWord = "fabric".equalsIgnoreCase(p.loader) ? "Fabric" : "Vanilla";
         JLabel meta = new JLabel("<html><font color='" + hex(ACCENT) + "'>" + loaderWord + "</font> "
                 + p.version + "  ·  " + (p.ramMb / 1024) + " GB"
@@ -483,8 +456,7 @@ final class ProfilesTab {
         cardP.add(txt, BorderLayout.CENTER);
 
         // right side: Launch or Stop, plus a gear (edit)
-        JPanel east = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        east.setOpaque(false);
+        JPanel east = clear(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         if (running) {
             RoundButton stop = new RoundButton("Stop", STOP_RED);
             stop.setForeground(Color.WHITE);
@@ -510,10 +482,10 @@ final class ProfilesTab {
         east.add(gear);
         cardP.add(east, BorderLayout.EAST);
 
-        cardP.addMouseListener(new java.awt.event.MouseAdapter() {
-            public void mouseEntered(java.awt.event.MouseEvent e) { hov[0] = true; cardP.repaint(); }
-            public void mouseExited(java.awt.event.MouseEvent e) { hov[0] = false; cardP.repaint(); }
-            public void mouseClicked(java.awt.event.MouseEvent e) {
+        cardP.addMouseListener(new MouseAdapter() {
+            public void mouseEntered(MouseEvent e) { hov[0] = true; cardP.repaint(); }
+            public void mouseExited(MouseEvent e) { hov[0] = false; cardP.repaint(); }
+            public void mouseClicked(MouseEvent e) {
                 // Single click opens/activates (more responsive — no double-click needed).
                 app.selProfile = index;
                 setActiveProfile(index);
@@ -532,16 +504,12 @@ final class ProfilesTab {
 
         JPanel card = new JPanel(new BorderLayout()) {
             @Override protected void paintComponent(Graphics g) {
-                Graphics2D g2 = (Graphics2D) g.create();
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                Graphics2D g2 = smooth(g);
                 g2.setColor(hov[0] ? SELHOVER : PANEL);
                 g2.fillRoundRect(0, 0, getWidth(), getHeight(), R, R);
-                if (dropOn == p) { g2.setStroke(new BasicStroke(3f)); g2.setColor(TEXT);
-                    g2.drawRoundRect(1, 1, getWidth() - 3, getHeight() - 3, R, R); }
-                else if (running) { g2.setStroke(new BasicStroke(2f)); g2.setColor(GREEN);
-                    g2.drawRoundRect(1, 1, getWidth() - 3, getHeight() - 3, R, R); }
-                else if (active) { g2.setStroke(new BasicStroke(1.6f)); g2.setColor(ACCENT);
-                    g2.drawRoundRect(1, 1, getWidth() - 3, getHeight() - 3, R, R); }
+                if (dropOn == p) { outline(g2, this, TEXT, 3f, R); }
+                else if (running) { outline(g2, this, GREEN, 2f, R); }
+                else if (active) { outline(g2, this, ACCENT, 1.6f, R); }
                 g2.dispose();
             }
         };
@@ -552,14 +520,11 @@ final class ProfilesTab {
         // banner (rounded top corners, square bottom)
         JComponent banner = new JComponent() {
             @Override protected void paintComponent(Graphics g) {
-                Graphics2D g2 = (Graphics2D) g.create();
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g2.clip(new java.awt.geom.RoundRectangle2D.Float(0, 0, getWidth(), getHeight() + R, R, R));
-                java.awt.image.BufferedImage img = bannerFor(p.bannerPath);
+                Graphics2D g2 = smooth(g);
+                g2.clip(new RoundRectangle2D.Float(0, 0, getWidth(), getHeight() + R, R, R));
+                BufferedImage img = bannerFor(p.bannerPath);
                 if (img != null) {
-                    double scl = Math.max(getWidth() / (double) img.getWidth(), getHeight() / (double) img.getHeight());
-                    int bw = (int) (img.getWidth() * scl), bh = (int) (img.getHeight() * scl);
-                    g2.drawImage(img, (getWidth() - bw) / 2, (getHeight() - bh) / 2, bw, bh, null);
+                    cover(g2, img, this);
                     g2.setColor(new Color(0, 0, 0, 70));
                     g2.fillRect(0, 0, getWidth(), getHeight());
                 } else {
@@ -583,21 +548,13 @@ final class ProfilesTab {
         card.add(banner, BorderLayout.NORTH);
 
         // body
-        JPanel body = new JPanel();
-        body.setOpaque(false);
-        body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
+        JPanel body = column();
         body.setBorder(new EmptyBorder(8, 12, 10, 12));
 
-        JLabel name = new JLabel(p.name);
-        name.setForeground(TEXT);
-        name.setFont(font(DISPLAY_FAMILY, Font.BOLD, 16));
-        name.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JLabel name = label(p.name, TEXT, font(DISPLAY_FAMILY, Font.BOLD, 16));
         String loaderWord = "fabric".equalsIgnoreCase(p.loader) ? "Fabric" : "Vanilla";
-        JLabel badge = new JLabel("<html><font color='" + hex(ACCENT) + "'>" + loaderWord + "</font>  "
-                + p.version + "</html>");
-        badge.setForeground(MUTED);
-        badge.setFont(font(UI_FAMILY, Font.PLAIN, 12));
-        badge.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JLabel badge = label("<html><font color='" + hex(ACCENT) + "'>" + loaderWord + "</font>  "
+                + p.version + "</html>", MUTED, font(UI_FAMILY, Font.PLAIN, 12));
 
         body.add(name);
         body.add(Box.createVerticalStrut(3));
@@ -605,8 +562,7 @@ final class ProfilesTab {
         body.add(Box.createVerticalStrut(8));
 
         // Play now (wide) + gear
-        JPanel actions = new JPanel(new BorderLayout(8, 0));
-        actions.setOpaque(false);
+        JPanel actions = clear(new BorderLayout(8, 0));
         actions.setAlignmentX(Component.LEFT_ALIGNMENT);
         actions.setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
         if (running) {
@@ -628,8 +584,7 @@ final class ProfilesTab {
         gear.setPreferredSize(new Dimension(42, 38));
         gear.setToolTipText("Profile settings");
         gear.addActionListener(e -> { if (app.profileWizard.editProfileDialog(p)) refreshProfiles(); });
-        JPanel side = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
-        side.setOpaque(false);
+        JPanel side = clear(new FlowLayout(FlowLayout.RIGHT, 6, 0));
         side.add(folderButton(p, 42));
         side.add(gear);
         actions.add(side, BorderLayout.EAST);
@@ -645,20 +600,20 @@ final class ProfilesTab {
 
         card.add(body, BorderLayout.CENTER);
 
-        java.awt.event.MouseAdapter ma = new java.awt.event.MouseAdapter() {
-            public void mouseEntered(java.awt.event.MouseEvent e) { hov[0] = true; card.repaint(); }
-            public void mouseExited(java.awt.event.MouseEvent e) {
+        MouseAdapter ma = new MouseAdapter() {
+            public void mouseEntered(MouseEvent e) { hov[0] = true; card.repaint(); }
+            public void mouseExited(MouseEvent e) {
                 if (!card.getBounds().contains(e.getPoint())) { hov[0] = false; card.repaint(); }
             }
-            public void mouseClicked(java.awt.event.MouseEvent e) {
+            public void mouseClicked(MouseEvent e) {
                 app.selProfile = index; setActiveProfile(index); app.showCard("mods");
             }
-            public void mouseDragged(java.awt.event.MouseEvent e) {
+            public void mouseDragged(MouseEvent e) {
                 Component under = profileCardHost.getComponentAt(SwingUtilities.convertPoint(e.getComponent(), e.getPoint(), profileCardHost));
                 Config.Profile over = under instanceof JComponent c && c.getClientProperty("profile") instanceof Config.Profile o && o != p ? o : null;
                 if (over != dropOn) { dropOn = over; profileCardHost.repaint(); }
             }
-            public void mouseReleased(java.awt.event.MouseEvent e) {
+            public void mouseReleased(MouseEvent e) {
                 Config.Profile onto = dropOn;
                 dropOn = null;
                 if (onto != null) moveProfile(p, onto);
@@ -689,8 +644,7 @@ final class ProfilesTab {
 
     /** Category tabs for the Profiles screen (All / Java / Bedrock / Vanilla / Custom). */
     JComponent buildProfileCatBar() {
-        JPanel bar = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
-        bar.setOpaque(false);
+        JPanel bar = clear(new FlowLayout(FlowLayout.LEFT, 6, 0));
         bar.setAlignmentX(Component.LEFT_ALIGNMENT);
         bar.setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
         profileCatTabs.clear();
@@ -774,11 +728,7 @@ final class ProfilesTab {
             app.homeTab.homeProfileHost.repaint();
         }
         app.homeTab.updateWelcome();
-        if (app.runningLabel != null) {
-            int n = app.profilesRunning.size();
-            app.runningLabel.setText(n == 0 ? "No running instances"
-                    : n + (n == 1 ? " running instance" : " running instances"));
-        }
+        app.showRunning();
         app.contentTab.refreshMods();
     }
 }

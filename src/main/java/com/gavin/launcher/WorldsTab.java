@@ -1,12 +1,17 @@
 package com.gavin.launcher;
 
+import javax.imageio.ImageIO;
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
 import java.awt.*;
+import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.stream.Stream;
 
 import static com.gavin.launcher.Theme.*;
@@ -22,21 +27,14 @@ final class WorldsTab {
     // ----------------------------------------------------------- Worlds tab
 
     JComponent buildWorldsTab() {
-        JPanel root = new JPanel(new BorderLayout(10, 10));
-        root.setOpaque(false);
+        JPanel root = clear(new BorderLayout(10, 10));
         worldHeading = app.heading("Worlds", "Single-player worlds in this profile.");
 
-        JPanel controls = new JPanel(new BorderLayout(10, 0));
-        controls.setOpaque(false);
+        JPanel controls = clear(new BorderLayout(10, 0));
         controls.setBorder(new EmptyBorder(10, 0, 4, 0));
-        JPanel wleft = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        wleft.setOpaque(false);
-        wleft.add(app.muted("Profile"));
         app.worldProfileBox = app.makeProfileBox(this::refreshWorlds);
-        wleft.add(app.worldProfileBox);
-        controls.add(wleft, BorderLayout.WEST);
-        JPanel toolbar = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        toolbar.setOpaque(false);
+        controls.add(app.profilePicker(app.worldProfileBox), BorderLayout.WEST);
+        JPanel toolbar = clear(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         JButton open = app.smallButton("Open folder");
         JButton refreshB = app.smallButton("Refresh");
         open.addActionListener(e -> app.openSub("saves"));
@@ -47,24 +45,25 @@ final class WorldsTab {
         toolbar.add(allBackups); toolbar.add(open); toolbar.add(refreshB);
         controls.add(toolbar, BorderLayout.EAST);
 
-        JPanel north = new JPanel(new BorderLayout());
-        north.setOpaque(false);
+        JPanel north = clear(new BorderLayout());
         north.add(worldHeading, BorderLayout.NORTH);
         north.add(controls, BorderLayout.SOUTH);
         root.add(north, BorderLayout.NORTH);
 
-        worldListHost = new JPanel();
-        worldListHost.setOpaque(false);
-        worldListHost.setLayout(new BoxLayout(worldListHost, BoxLayout.Y_AXIS));
-        JScrollPane sc = new JScrollPane(worldListHost);
-        sc.setOpaque(false); sc.getViewport().setOpaque(false); sc.setBorder(null);
-        sc.getVerticalScrollBar().setUnitIncrement(16);
+        worldListHost = column();
+        JScrollPane sc = scroll(worldListHost);
         root.add(sc, BorderLayout.CENTER);
         return root;
     }
 
+    /** Looks into a few worlds at a time, so a profile with many doesn't keep the whole disk busy. */
+    private static final ExecutorService SLOW = Executors.newFixedThreadPool(4,
+            Thread.ofPlatform().daemon().name("world-info").factory());
+    private volatile int listNo;
+
     void refreshWorlds() {
-        if (worldListHost == null) return;
+        if (worldListHost == null || !app.currentCard.equals("worlds")) return;    // showCard refreshes it when it's opened
+        listNo++;
         if (app.worldProfileBox != null) app.fillProfileBox(app.worldProfileBox);
         Config.Profile p = app.config.selected();
         worldHeading.setText("<html><b style='font-size:20px'>Worlds</b> &nbsp; "
@@ -76,9 +75,9 @@ final class WorldsTab {
             try (Stream<Path> s = Files.list(dir)) {
                 s.filter(Files::isDirectory)
                  .filter(x -> !x.getFileName().toString().startsWith("."))
-                 .sorted((a, b) -> Long.compare(LauncherGui.modMs(b), LauncherGui.modMs(a)))
                  .forEach(worlds::add);
             } catch (Exception ignored) { }
+            LauncherGui.newestFirst(worlds);
         }
         if (worlds.isEmpty()) {
             JLabel e = app.muted("No worlds yet — create one in-game and it'll show up here.");
@@ -118,22 +117,17 @@ final class WorldsTab {
         if (!all.isEmpty()) options.add("Put back");
         if (onlyWorld != null) options.add("Back up now");
         options.add("Close");
-        JOptionPane pane = new JOptionPane(form, JOptionPane.PLAIN_MESSAGE, JOptionPane.DEFAULT_OPTION, null, options.toArray(), "Close");
-        app.showTop(pane, onlyWorld == null ? "World backups" : "Backups of " + onlyWorld);
-        boolean putBack = "Put back".equals(pane.getValue()), now = "Back up now".equals(pane.getValue());
+        Object answer = app.ask(form, JOptionPane.PLAIN_MESSAGE, onlyWorld == null ? "World backups" : "Backups of " + onlyWorld, options.toArray(), "Close");
+        boolean putBack = "Put back".equals(answer), now = "Back up now".equals(answer);
         if (!putBack && !now) return;
         if (app.profilesRunning.contains(p.name)) { app.info("Close Minecraft (" + p.name + ") first."); return; }
         if (putBack && list.getSelectedIndex() < 0) { app.info("Pick a backup first."); return; }
         Backup pick = putBack ? all.get(list.getSelectedIndex()) : null;
-        new Thread(() -> {
-            String msg;
-            try {
-                if (putBack) { WorldBackups.restore(dir, pick.world, pick.zip); msg = "\"" + pick.world + "\" is back to " + backupTime(pick.zip) + "."; }
-                else { WorldBackups.backup(dir, dir.resolve("saves").resolve(onlyWorld)); msg = "Backed up \"" + onlyWorld + "\"."; }
-            } catch (Exception ex) { msg = "That didn't work: " + ex.getMessage() + "."; }
-            String done = msg;
-            SwingUtilities.invokeLater(() -> { refreshWorlds(); app.info(done); });
-        }, "world-backup").start();
+        work("world-backup", () -> {
+            if (putBack) { WorldBackups.restore(dir, pick.world, pick.zip); return "\"" + pick.world + "\" is back to " + backupTime(pick.zip) + "."; }
+            WorldBackups.backup(dir, dir.resolve("saves").resolve(onlyWorld));
+            return "Backed up \"" + onlyWorld + "\".";
+        });
     }
 
     private void toProfile(Path world, boolean move) {
@@ -164,9 +158,8 @@ final class WorldsTab {
         form.add(new JLabel(question));
         form.add(box);
         Object[] options = {"Next", "Cancel"};
-        JOptionPane pane = new JOptionPane(form, JOptionPane.PLAIN_MESSAGE, JOptionPane.DEFAULT_OPTION, null, options, options[0]);
-        app.showTop(pane, "World");
-        return options[0].equals(pane.getValue()) ? box.getSelectedIndex() : -1;
+        Object answer = app.ask(form, JOptionPane.PLAIN_MESSAGE, "World", options, options[0]);
+        return options[0].equals(answer) ? box.getSelectedIndex() : -1;
     }
 
     private void toServer(Path world) {
@@ -184,21 +177,11 @@ final class WorldsTab {
         });
     }
 
-    interface Work { String run() throws Exception; }
-
-    /** Runs something slow in the background and says how it went. */
-    void work(String name, Work w) {
-        new Thread(() -> {
-            String msg;
-            try { msg = w.run(); } catch (Exception ex) { msg = "That didn't work: " + ex.getMessage() + "."; }
-            String done = msg;
-            SwingUtilities.invokeLater(() -> { refreshWorlds(); app.info(done); });
-        }, name).start();
-    }
+    void work(String name, LauncherGui.Work w) { app.work(name, w, this::refreshWorlds); }
 
     /** When the world in this backup was last played. */
     static String backupTime(Path zip) {
-        return new java.text.SimpleDateFormat("MMM d, h:mm a").format(new java.util.Date(LauncherGui.modMs(zip)));
+        return new SimpleDateFormat("MMM d, h:mm a").format(new java.util.Date(LauncherGui.modMs(zip)));
     }
 
     JComponent worldRow(Path world) {
@@ -206,7 +189,7 @@ final class WorldsTab {
         Path levelDat = world.resolve("level.dat");
         Path forTime = Files.exists(levelDat) ? levelDat : world;
 
-        JPanel cardP = app.roundCard(false);
+        JPanel cardP = app.roundCard(null);
         cardP.setLayout(new BorderLayout(14, 0));
         cardP.setBorder(new EmptyBorder(10, 14, 10, 14));
         cardP.setMaximumSize(new Dimension(Integer.MAX_VALUE, 70));
@@ -214,26 +197,20 @@ final class WorldsTab {
         String initial = name.isBlank() ? "W" : name.substring(0, 1).toUpperCase();
         JLabel tile = new JLabel(new ImageIcon(app.makeLetterTile(initial, 40, GREEN_DK)));
         tile.setPreferredSize(new Dimension(44, 44));
-        try {
-            java.awt.image.BufferedImage icon = javax.imageio.ImageIO.read(world.resolve("icon.png").toFile());
-            if (icon != null) tile.setIcon(new ImageIcon(Gif.scaled(icon, 44, 44)));
-        } catch (Exception noPicture) { }
         cardP.add(tile, BorderLayout.WEST);
 
-        JPanel txt = new JPanel();
-        txt.setOpaque(false);
-        txt.setLayout(new BoxLayout(txt, BoxLayout.Y_AXIS));
-        JLabel nameL = new JLabel(name);
-        nameL.setForeground(TEXT);
-        nameL.setFont(font(DISPLAY_FAMILY, Font.BOLD, 16));
-        nameL.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JPanel txt = column();
+        JLabel nameL = label(name, TEXT, font(DISPLAY_FAMILY, Font.BOLD, 16));
         final String played = LauncherGui.ago(forTime);
-        JLabel meta = app.muted("Last played " + played + "  ·  …");
-        meta.setFont(font(DISPLAY_FAMILY, Font.PLAIN, 13));
-        meta.setAlignmentX(Component.LEFT_ALIGNMENT);
-        // dirSize walks the whole world recursively — do it off the UI thread so big
-        // worlds don't freeze the Worlds tab, then fill in the size when ready.
-        new Thread(() -> {
+        JLabel meta = label("Last played " + played + "  ·  …", MUTED, font(DISPLAY_FAMILY, Font.PLAIN, 13));
+        // Reading the picture and adding up the size is slow for big worlds, so the row is shown first.
+        int list = listNo;
+        SLOW.execute(() -> {
+            if (list != listNo) return;     // not on the screen any more
+            try {
+                BufferedImage icon = ImageIO.read(world.resolve("icon.png").toFile());
+                if (icon != null) { ImageIcon small = new ImageIcon(Gif.scaled(icon, 44, 44)); SwingUtilities.invokeLater(() -> tile.setIcon(small)); }
+            } catch (Exception noPicture) { }
             WorldInfo info = WorldInfo.of(world);
             String about = (info.mode().isEmpty() ? "" : info.mode() + "  ·  ") + (info.version().isEmpty() ? "" : info.version() + "  ·  ");
             String size = LauncherGui.humanSize(LauncherGui.dirSize(world));
@@ -241,7 +218,7 @@ final class WorldsTab {
                 if (!info.name().isBlank() && !info.name().equals(name)) nameL.setText(info.name() + "  (" + name + ")");
                 meta.setText(about + "Last played " + played + "  ·  " + size);
             });
-        }, "world-size").start();
+        });
         txt.add(nameL); txt.add(Box.createVerticalStrut(2)); txt.add(meta);
         cardP.add(txt, BorderLayout.CENTER);
 
@@ -268,8 +245,8 @@ final class WorldsTab {
             try { Trash.move(world); } catch (Exception ex) { app.info("Couldn't delete: " + ex.getMessage()); }
             refreshWorlds();
         });
-        JPanel btns = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        btns.setOpaque(false); btns.add(open); btns.add(backups); btns.add(more); btns.add(delete);
+        JPanel btns = clear(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        btns.add(open); btns.add(backups); btns.add(more); btns.add(delete);
         cardP.add(btns, BorderLayout.EAST);
         return cardP;
     }

@@ -22,8 +22,7 @@ final class RoundButton extends JButton {
         setBorder(new EmptyBorder(11, 22, 11, 22));
     }
     @Override protected void paintComponent(Graphics g) {
-        Graphics2D g2 = (Graphics2D) g.create();
-        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        Graphics2D g2 = smooth(g);
         Color c = base;
         if (!isEnabled()) c = new Color(base.getRed(), base.getGreen(), base.getBlue(), 90);
         else if (getModel().isPressed()) c = c.darker();

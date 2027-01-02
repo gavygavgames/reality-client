@@ -14,8 +14,7 @@ final class GlyphIcon implements Icon {
     public int getIconWidth() { return size; }
     public int getIconHeight() { return size; }
     public void paintIcon(Component c, Graphics g, int x, int y) {
-        Graphics2D g2 = (Graphics2D) g.create();
-        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        Graphics2D g2 = smooth(g);
         g2.setColor(color != null ? color : c.getForeground());
         g2.translate(x, y);
         int s = size;

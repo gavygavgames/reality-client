@@ -3,7 +3,6 @@ package com.gavin.launcher;
 import com.google.gson.Gson;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-
 import java.nio.file.Files;
 import java.nio.file.Path;
 

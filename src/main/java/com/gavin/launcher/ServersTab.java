@@ -2,9 +2,16 @@ package com.gavin.launcher;
 
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
+import javax.swing.text.BadLocationException;
+import javax.swing.text.Document;
 import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 
 import static com.gavin.launcher.Theme.*;
 
@@ -15,8 +22,8 @@ final class ServersTab {
 
     // Host Server tab
     // Dawn-style multi-server hosting
-    final java.util.Map<String, ServerHost> serverHosts = new java.util.HashMap<>();
-    final java.util.Map<String, JTextArea> serverLogs = new java.util.HashMap<>();
+    final Map<String, ServerHost> serverHosts = new HashMap<>();
+    final Map<String, JTextArea> serverLogs = new HashMap<>();
     CardLayout serverCardLayout;
     JPanel serverCards;        // "list" | "console"
     JPanel serverListHost;     // scrollable host of server cards
@@ -39,11 +46,10 @@ final class ServersTab {
     }
 
     JComponent buildServerList() {
-        JPanel root = new JPanel(new BorderLayout(0, 10));
-        root.setOpaque(false);
+        JPanel root = clear(new BorderLayout(0, 10));
 
-        JPanel north = new JPanel(new BorderLayout());
-        north.setOpaque(false);
+
+        JPanel north = clear(new BorderLayout());
         north.add(app.heading("Host Server",
                 "Create servers and run them on this PC — friends on your WiFi join your IP."), BorderLayout.CENTER);
         RoundButton create = new RoundButton("+ Create Server", GREEN_DK);
@@ -51,17 +57,13 @@ final class ServersTab {
         create.addActionListener(e -> createServerDialog());
         JButton serversFolder = app.smallButton("Open folder");
         serversFolder.addActionListener(e -> app.openFolderPath(LauncherGui.ROOT.resolve("server")));
-        JPanel cr = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        cr.setOpaque(false); cr.add(serversFolder); cr.add(create);
+        JPanel cr = clear(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        cr.add(serversFolder); cr.add(create);
         north.add(cr, BorderLayout.EAST);
         root.add(north, BorderLayout.NORTH);
 
-        serverListHost = new JPanel();
-        serverListHost.setOpaque(false);
-        serverListHost.setLayout(new BoxLayout(serverListHost, BoxLayout.Y_AXIS));
-        JScrollPane sc = new JScrollPane(serverListHost);
-        sc.setOpaque(false); sc.getViewport().setOpaque(false); sc.setBorder(null);
-        sc.getVerticalScrollBar().setUnitIncrement(16);
+        serverListHost = column();
+        JScrollPane sc = scroll(serverListHost);
         root.add(sc, BorderLayout.CENTER);
 
         JLabel ipNote = app.muted("<html>This PC: <b style='color:" + hex(ACCENT) + "'>" + ServerHost.localIp()
@@ -72,11 +74,10 @@ final class ServersTab {
     }
 
     JComponent buildServerConsole() {
-        JPanel root = new JPanel(new BorderLayout(10, 8));
-        root.setOpaque(false);
+        JPanel root = clear(new BorderLayout(10, 8));
 
-        JPanel top = new JPanel(new BorderLayout(10, 0));
-        top.setOpaque(false);
+
+        JPanel top = clear(new BorderLayout(10, 0));
         JButton back = app.smallButton("Servers");
         back.setIcon(new GlyphIcon("back", 13));
         back.setIconTextGap(7);
@@ -89,11 +90,11 @@ final class ServersTab {
         serverStartBtn.addActionListener(e -> toggleOpenServer());
         JButton filesBtn = app.smallButton("Open files");
         filesBtn.addActionListener(e -> {
-            Config.Server s = openServerName == null ? null : findServer(openServerName);
+            Config.Server s = openServer();
             if (s != null) openServerFolder(s);
         });
-        JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
-        left.setOpaque(false); left.add(back); left.add(serverTitleLabel);
+        JPanel left = clear(new FlowLayout(FlowLayout.LEFT, 10, 0));
+        left.add(back); left.add(serverTitleLabel);
         JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         JButton copyBtn = app.smallButton("Copy address");
         copyBtn.setToolTipText("Copies what friends type in to join");
@@ -101,8 +102,7 @@ final class ServersTab {
         right.setOpaque(false); right.add(copyBtn); right.add(filesBtn); right.add(serverStartBtn);
         top.add(left, BorderLayout.WEST);
         top.add(right, BorderLayout.EAST);
-        JPanel head = new JPanel(new BorderLayout(0, 8));
-        head.setOpaque(false);
+        JPanel head = clear(new BorderLayout(0, 8));
         head.add(top, BorderLayout.NORTH);
         head.add(manager.buttons(), BorderLayout.CENTER);
         root.add(head, BorderLayout.NORTH);
@@ -110,10 +110,7 @@ final class ServersTab {
 
         serverConsole = new JTextArea();
         serverConsole.setEditable(false);
-        serverConsole.setBackground(PANEL);
-        serverConsole.setForeground(TEXT);
-        serverConsole.setFont(font(Font.MONOSPACED, Font.PLAIN, 12));
-        serverConsole.setBorder(new EmptyBorder(8, 10, 8, 10));
+        style(serverConsole);
         serverConsoleScroll = new JScrollPane(serverConsole);
         serverConsoleScroll.setBorder(BorderFactory.createLineBorder(LINE));
         root.add(serverConsoleScroll, BorderLayout.CENTER);
@@ -156,20 +153,8 @@ final class ServersTab {
 
     JComponent serverCardRow(Config.Server s) {
         boolean running = busy(s.name);
-        JPanel cardP = new JPanel(new BorderLayout(14, 0)) {
-            @Override protected void paintComponent(Graphics g) {
-                Graphics2D g2 = (Graphics2D) g.create();
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g2.setColor(PANEL);
-                g2.fillRoundRect(0, 0, getWidth(), getHeight(), 14, 14);
-                if (running) {
-                    g2.setStroke(new BasicStroke(1.5f)); g2.setColor(GREEN);
-                    g2.drawRoundRect(1, 1, getWidth() - 3, getHeight() - 3, 14, 14);
-                }
-                g2.dispose();
-            }
-        };
-        cardP.setOpaque(false);
+        JPanel cardP = app.roundCard(running ? GREEN : null);
+        cardP.setLayout(new BorderLayout(14, 0));
         cardP.setBorder(new EmptyBorder(10, 14, 10, 14));
         cardP.setMaximumSize(new Dimension(Integer.MAX_VALUE, 70));
         cardP.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -181,13 +166,8 @@ final class ServersTab {
         tile.setPreferredSize(new Dimension(44, 44));
         cardP.add(tile, BorderLayout.WEST);
 
-        JPanel txt = new JPanel();
-        txt.setOpaque(false);
-        txt.setLayout(new BoxLayout(txt, BoxLayout.Y_AXIS));
-        JLabel name = new JLabel(s.name);
-        name.setForeground(TEXT);
-        name.setFont(font(DISPLAY_FAMILY, Font.BOLD, 16));
-        name.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JPanel txt = column();
+        JLabel name = label(s.name, TEXT, font(DISPLAY_FAMILY, Font.BOLD, 16));
         JLabel meta = new JLabel("<html>" + cap(s.loader) + " " + s.version + "  ·  " + (s.ramMb / 1024) + " GB"
                 + "  ·  <font color='" + hex(MUTED) + "'>" + joinAddress(s) + "</font>"
                 + (s.tunnel ? "  ·  <font color='" + hex(ACCENT) + "'>public (playit)</font>" : "")
@@ -198,8 +178,7 @@ final class ServersTab {
         txt.add(name); txt.add(Box.createVerticalStrut(2)); txt.add(meta);
         cardP.add(txt, BorderLayout.CENTER);
 
-        JPanel btns = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        btns.setOpaque(false);
+        JPanel btns = clear(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         RoundButton go = new RoundButton(running ? "Stop" : "Start", running ? ACCENT : GREEN_DK);
         go.setFont(font(UI_FAMILY, Font.BOLD, 14));
         go.addActionListener(e -> {
@@ -222,8 +201,8 @@ final class ServersTab {
         btns.add(go); btns.add(files); btns.add(gear);
         cardP.add(btns, BorderLayout.EAST);
 
-        cardP.addMouseListener(new java.awt.event.MouseAdapter() {
-            public void mouseClicked(java.awt.event.MouseEvent e) { openServerConsole(s); }
+        cardP.addMouseListener(new MouseAdapter() {
+            public void mouseClicked(MouseEvent e) { openServerConsole(s); }
         });
         return cardP;
     }
@@ -233,7 +212,7 @@ final class ServersTab {
         return h != null && h.isBusy();
     }
 
-    java.util.List<String> busyServers() { return serverHosts.keySet().stream().filter(this::busy).sorted().toList(); }
+    List<String> busyServers() { return serverHosts.keySet().stream().filter(this::busy).sorted().toList(); }
 
     static String cap(String s) {
         if (s == null || s.isEmpty()) return s;
@@ -268,10 +247,10 @@ final class ServersTab {
     void appendToLog(String serverName, String line) {
         JTextArea ta = logFor(serverName);
         ta.append(line + "\n");
-        javax.swing.text.Document doc = ta.getDocument();
+        Document doc = ta.getDocument();
         int over = doc.getLength() - LauncherGui.LOG_MAX_CHARS;
         if (over > 0) {
-            try { doc.remove(0, over); } catch (javax.swing.text.BadLocationException ignored) { }
+            try { doc.remove(0, over); } catch (BadLocationException ignored) { }
         }
         ta.setCaretPosition(ta.getDocument().getLength());
         if (line.startsWith("== Server ")) {
@@ -295,7 +274,7 @@ final class ServersTab {
 
     private static final int TRIES = 3;
     private static final long STEADY_MS = 10 * 60_000L;       // after running this long, old crashes don't count any more
-    private final java.util.Map<String, Integer> crashes = new java.util.HashMap<>();
+    private final Map<String, Integer> crashes = new HashMap<>();
 
     void startServer(Config.Server s) { crashes.remove(s.name); launchServer(s); }
 
@@ -347,8 +326,7 @@ final class ServersTab {
     }
 
     void toggleOpenServer() {
-        if (openServerName == null) return;
-        Config.Server s = findServer(openServerName);
+        Config.Server s = openServer();
         if (s == null) return;
         if (busy(s.name)) stopServer(s);
         else startServer(s);

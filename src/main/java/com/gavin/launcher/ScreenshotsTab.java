@@ -9,10 +9,14 @@ import javax.swing.border.EmptyBorder;
 import java.awt.*;
 import java.awt.datatransfer.DataFlavor;
 import java.awt.datatransfer.Transferable;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -35,20 +39,14 @@ final class ScreenshotsTab {
     private final Map<Path, ImageIcon> small = new ConcurrentHashMap<>();
 
     JComponent build() {
-        JPanel root = new JPanel(new BorderLayout(10, 10));
-        root.setOpaque(false);
-        JPanel top = new JPanel(new BorderLayout());
-        top.setOpaque(false);
+        JPanel root = clear(new BorderLayout(10, 10));
+        JPanel top = clear(new BorderLayout());
         top.add(app.heading("Screenshots", "From all your profiles, newest first."), BorderLayout.WEST);
         count = app.muted("");
         top.add(count, BorderLayout.EAST);
         root.add(top, BorderLayout.NORTH);
-        host = new JPanel(new WrapLayout(FlowLayout.LEFT, 10, 10));
-        host.setOpaque(false);
-        JScrollPane sc = new JScrollPane(host);
-        sc.setOpaque(false);
-        sc.getViewport().setOpaque(false);
-        sc.setBorder(null);
+        host = clear(new WrapLayout(FlowLayout.LEFT, 10, 10));
+        JScrollPane sc = scroll(host);
         sc.getVerticalScrollBar().setUnitIncrement(20);
         sc.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
         root.add(sc, BorderLayout.CENTER);
@@ -60,15 +58,13 @@ final class ScreenshotsTab {
         Set<Path> dirs = new LinkedHashSet<>();
         for (Config.Profile p : config.profiles) {
             Path d = LauncherGui.ROOT.resolve(p.gameDir).resolve("screenshots");
-            try { if (Files.isDirectory(d)) dirs.add(d.toRealPath()); } catch (java.io.IOException ignored) { }
+            try { if (Files.isDirectory(d)) dirs.add(d.toRealPath()); } catch (IOException ignored) { }
         }
         List<Path> out = new ArrayList<>();
         for (Path d : dirs) try (Stream<Path> s = Files.list(d)) {
             s.filter(f -> f.getFileName().toString().toLowerCase().endsWith(".png")).forEach(out::add);
-        } catch (java.io.IOException ignored) { }
-        Map<Path, Long> time = new ConcurrentHashMap<>();
-        for (Path f : out) time.put(f, LauncherGui.modMs(f));
-        out.sort((a, b) -> Long.compare(time.get(b), time.get(a)));
+        } catch (IOException ignored) { }
+        LauncherGui.newestFirst(out);
         return out;
     }
 
@@ -85,7 +81,7 @@ final class ScreenshotsTab {
         host.removeAll();
         count.setText(files.size() + (files.size() == 1 ? " screenshot" : " screenshots"));
         List<Path> page = files.subList(0, Math.min(shown, files.size()));
-        Map<Path, JLabel> tiles = new java.util.LinkedHashMap<>();
+        Map<Path, JLabel> tiles = new LinkedHashMap<>();
         for (Path f : page) {
             JLabel l = new JLabel(small.get(f));
             l.setHorizontalAlignment(SwingConstants.CENTER);
@@ -94,8 +90,8 @@ final class ScreenshotsTab {
             l.setPreferredSize(new Dimension(W, H));
             l.setToolTipText(f.getFileName().toString());
             l.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-            l.addMouseListener(new java.awt.event.MouseAdapter() {
-                @Override public void mouseClicked(java.awt.event.MouseEvent e) { open(f); }
+            l.addMouseListener(new MouseAdapter() {
+                @Override public void mouseClicked(MouseEvent e) { open(f); }
             });
             host.add(l);
             if (l.getIcon() == null) tiles.put(f, l);
@@ -146,8 +142,7 @@ final class ScreenshotsTab {
         root.setBackground(BG);
         root.setBorder(new EmptyBorder(10, 10, 10, 10));
         root.add(new JLabel(new ImageIcon(img.getScaledInstance(Math.max(1, (int) (img.getWidth() * k)), -1, Image.SCALE_SMOOTH))), BorderLayout.CENTER);
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.CENTER, 8, 0));
-        buttons.setOpaque(false);
+        JPanel buttons = clear(new FlowLayout(FlowLayout.CENTER, 8, 0));
         JButton copy = app.smallButton("Copy"), folder = app.smallButton("Open folder"), banner = app.smallButton("Use as profile banner"),
                 menu = app.smallButton("Use as background"), delete = app.smallButton("Delete");
         copy.addActionListener(e -> {

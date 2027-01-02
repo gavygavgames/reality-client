@@ -8,13 +8,19 @@ import java.awt.dnd.DnDConstants;
 import java.awt.dnd.DropTarget;
 import java.awt.dnd.DropTargetAdapter;
 import java.awt.dnd.DropTargetDropEvent;
-import java.awt.image.BufferedImage;
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Stream;
 
 import static com.gavin.launcher.Theme.*;
@@ -30,14 +36,14 @@ final class ContentTab {
     JTextField contentSearch; String contentFilter = "";
     String contentCat = "All";                 // All | Mods | Resource Packs | Shaders | Disabled
     final List<JButton> contentCatTabs = new ArrayList<>();
-    private final java.util.Set<Path> selected = new java.util.HashSet<>();
+    private final Set<Path> selected = new HashSet<>();
     private List<CItem> shownItems = List.of();
     private String sort = "Name";
     private JPanel selectBar;
     private JLabel selectLabel;
     int modsScanGen = 0;                        // guards against stale async mod scans
     /** Cache of downloaded+decoded catalog mod icons, keyed by url@size, so re-renders don't refetch. */
-    final java.util.Map<String, ImageIcon> modIconCache = new java.util.concurrent.ConcurrentHashMap<>();
+    final Map<String, ImageIcon> modIconCache = new ConcurrentHashMap<>();
 
     // =============================================================== MODS tab
 
@@ -47,31 +53,20 @@ final class ContentTab {
      * each row with a type badge, source, version, update / gear / toggle / remove.
      */
     JComponent buildModsTab() {
-        JPanel root = new JPanel(new BorderLayout(10, 10));
-        root.setOpaque(false);
+        JPanel root = clear(new BorderLayout(10, 10));
         contentHeading = app.heading("Content", "Mods, resource packs and shaders for this profile.");
 
         // --- row 1: profile picker (left) + search (right) ---
-        JPanel row1 = new JPanel(new BorderLayout(10, 0));
-        row1.setOpaque(false);
+        JPanel row1 = clear(new BorderLayout(10, 0));
         row1.setBorder(new EmptyBorder(10, 0, 2, 0));
-        JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        left.setOpaque(false);
-        left.add(app.muted("Profile"));
         app.contentProfileBox = app.makeProfileBox(this::refreshMods);
-        left.add(app.contentProfileBox);
-        row1.add(left, BorderLayout.WEST);
+        row1.add(app.profilePicker(app.contentProfileBox), BorderLayout.WEST);
         contentSearch = new JTextField(16);
         contentSearch.putClientProperty("JTextField.placeholderText", "Search…");
         // Debounced: wait ~160ms after the last keystroke so fast typing doesn't rebuild the list each key.
-        javax.swing.Timer searchDebounce = new javax.swing.Timer(160, ev -> refreshMods());
+        Timer searchDebounce = new Timer(160, ev -> refreshMods());
         searchDebounce.setRepeats(false);
-        contentSearch.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
-            private void changed() { contentFilter = contentSearch.getText(); searchDebounce.restart(); }
-            public void insertUpdate(javax.swing.event.DocumentEvent e) { changed(); }
-            public void removeUpdate(javax.swing.event.DocumentEvent e) { changed(); }
-            public void changedUpdate(javax.swing.event.DocumentEvent e) { }
-        });
+        LauncherGui.onType(contentSearch, () -> { contentFilter = contentSearch.getText(); searchDebounce.restart(); });
         JPanel searchWrap = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
         JComboBox<String> sortBox = new JComboBox<>(new String[]{"Name", "Newest", "Type", "On first"});
         sortBox.addActionListener(e -> { sort = String.valueOf(sortBox.getSelectedItem()); refreshMods(); });
@@ -81,8 +76,7 @@ final class ContentTab {
         row1.add(searchWrap, BorderLayout.EAST);
 
         // --- row 2: action buttons (right-aligned) ---
-        JPanel row2 = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        row2.setOpaque(false);
+        JPanel row2 = clear(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         JButton realityBtn = new RoundButton("+ Reality Mods", ACCENT);
         realityBtn.setFont(font(UI_FAMILY, Font.BOLD, 13));
         updateAllBtn = app.smallButton("Updates");
@@ -116,9 +110,7 @@ final class ContentTab {
         optimize.addActionListener(e -> app.profileWizard.optimizeCurrentProfile());
         row2.add(realityBtn); row2.add(add); row2.add(browse); row2.add(optimize); row2.add(updateAllBtn); row2.add(groups); row2.add(schematics); row2.add(more);
 
-        JPanel north = new JPanel();
-        north.setOpaque(false);
-        north.setLayout(new BoxLayout(north, BoxLayout.Y_AXIS));
+        JPanel north = column();
         contentHeading.setAlignmentX(Component.LEFT_ALIGNMENT);
         row1.setAlignmentX(Component.LEFT_ALIGNMENT);
         row1.setMaximumSize(new Dimension(Integer.MAX_VALUE, 42));
@@ -132,14 +124,8 @@ final class ContentTab {
         north.add(buildSelectBar());
         root.add(north, BorderLayout.NORTH);
 
-        contentListHost = new JPanel();
-        contentListHost.setOpaque(false);
-        contentListHost.setLayout(new BoxLayout(contentListHost, BoxLayout.Y_AXIS));
-        JScrollPane sc = new JScrollPane(contentListHost);
-        sc.setOpaque(false);
-        sc.getViewport().setOpaque(false);
-        sc.setBorder(null);
-        sc.getVerticalScrollBar().setUnitIncrement(16);
+        contentListHost = column();
+        JScrollPane sc = scroll(contentListHost);
         root.add(sc, BorderLayout.CENTER);
 
         // drag files straight onto the list — jars→mods, zips→the active category's folder
@@ -161,8 +147,7 @@ final class ContentTab {
 
     /** The segmented category tabs (All / Mods / Resource Packs / Shaders / Disabled). */
     JComponent buildCatBar() {
-        JPanel bar = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
-        bar.setOpaque(false);
+        JPanel bar = clear(new FlowLayout(FlowLayout.LEFT, 6, 0));
         bar.setAlignmentX(Component.LEFT_ALIGNMENT);
         bar.setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
         contentCatTabs.clear();
@@ -181,8 +166,7 @@ final class ContentTab {
 
     /** Shown while mods or packs are ticked: does one thing to all of them. */
     private JComponent buildSelectBar() {
-        selectBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 6));
-        selectBar.setOpaque(false);
+        selectBar = clear(new FlowLayout(FlowLayout.LEFT, 8, 6));
         selectBar.setAlignmentX(Component.LEFT_ALIGNMENT);
         selectBar.setMaximumSize(new Dimension(Integer.MAX_VALUE, 52));
         selectLabel = new JLabel();
@@ -238,12 +222,12 @@ final class ContentTab {
         refreshMods();
     }
 
-    private static java.util.Comparator<CItem> order(String sort) {
-        java.util.Comparator<CItem> name = (a, b) -> a.name.compareToIgnoreCase(b.name);
+    private static Comparator<CItem> order(String sort) {
+        Comparator<CItem> name = (a, b) -> a.name.compareToIgnoreCase(b.name);
         return switch (sort) {
-            case "Newest" -> java.util.Comparator.comparingLong((CItem it) -> LauncherGui.modMs(it.file)).reversed().thenComparing(name);
-            case "Type" -> java.util.Comparator.comparing((CItem it) -> it.kind).thenComparing(name);
-            case "On first" -> java.util.Comparator.comparing((CItem it) -> !it.enabled).thenComparing(name);
+            case "Newest" -> Comparator.comparingLong((CItem it) -> LauncherGui.modMs(it.file)).reversed().thenComparing(name);
+            case "Type" -> Comparator.comparing((CItem it) -> it.kind).thenComparing(name);
+            case "On first" -> Comparator.comparing((CItem it) -> !it.enabled).thenComparing(name);
             default -> name;
         };
     }
@@ -265,8 +249,8 @@ final class ContentTab {
     enum Kind { MOD, RESOURCEPACK, SHADER }
     static final class CItem {
         Path file; Kind kind; boolean enabled;
-        String id = "", name = "", author = "", version = "", source = "";
-        BufferedImage icon;
+        String id = "", name = "", version = "", source = "";
+        ImageIcon icon;
     }
 
     static String kindLabel(Kind k) {
@@ -283,9 +267,7 @@ final class ContentTab {
         return switch (k) { case MOD -> "mods"; case RESOURCEPACK -> "resourcepacks"; case SHADER -> "shaderpacks"; };
     }
 
-    /** Scan the active profile's mods/resourcepacks/shaderpacks folders into one list. */
-    List<CItem> scanContent() { return scanContent(app.gameDir()); }
-
+    /** A profile's mods, resource packs and shaders in one list. */
     List<CItem> scanContent(Path base) {
         List<CItem> out = new ArrayList<>();
         scanInto(out, base.resolve("mods"), Kind.MOD);
@@ -298,31 +280,44 @@ final class ContentTab {
     void scanInto(List<CItem> out, Path dir, Kind kind) {
         if (!Files.isDirectory(dir)) return;
         try (Stream<Path> s = Files.list(dir)) {
-            s.filter(x -> !x.getFileName().toString().startsWith(".")).forEach(x -> {
-                String n = x.getFileName().toString();
-                boolean disabled = n.endsWith(".disabled");
-                if (kind == Kind.MOD) {
-                    if (!(n.endsWith(".jar") || n.endsWith(".jar.disabled"))) return;
-                } else {
-                    boolean ok = n.endsWith(".zip") || n.endsWith(".zip.disabled") || Files.isDirectory(x);
-                    if (!ok) return;
-                }
-                CItem it = new CItem();
-                it.file = x; it.kind = kind; it.enabled = !disabled;
-                if (kind == Kind.MOD) {
-                    it.id = Mods.modId(x);
-                    it.name = Mods.modName(x);
-                    it.author = Mods.modAuthor(x);
-                    it.version = Mods.modVersion(x);
-                    it.source = ProfileWizard.isRealityMod(it.id) ? "Reality Client" : Mods.modSource(x);
-                    it.icon = Mods.iconImage(x);
-                } else {
-                    it.name = n.replace(".disabled", "").replaceAll("\\.zip$", "");
-                    it.source = Files.isDirectory(x) ? "Folder" : "Local";
-                }
-                out.add(it);
-            });
+            List<Path> files = s.filter(f -> isContent(f, kind)).toList();
+            out.addAll(files.parallelStream().map(f -> read(f, kind)).toList());      // opening jars is slow, so several at once
         } catch (Exception ignored) { }
+    }
+
+    private static boolean isContent(Path f, Kind kind) {
+        String n = f.getFileName().toString();
+        if (n.startsWith(".")) return false;
+        if (kind == Kind.MOD) return n.endsWith(".jar") || n.endsWith(".jar.disabled");
+        return n.endsWith(".zip") || n.endsWith(".zip.disabled") || Files.isDirectory(f);
+    }
+
+    private CItem read(Path f, Kind kind) {
+        String n = f.getFileName().toString();
+        CItem it = new CItem();
+        it.file = f; it.kind = kind; it.enabled = !n.endsWith(".disabled");
+        it.name = n.replaceAll("\\.disabled$", "").replaceAll("\\.(zip|jar)$", "");
+        if (kind != Kind.MOD) {
+            it.source = Files.isDirectory(f) ? "Folder" : "Local";
+            return it;
+        }
+        try {
+            it.id = Mods.modId(f);
+            it.version = Mods.modVersion(f);
+            it.source = ProfileWizard.isRealityMod(it.id) ? "Reality Client" : Mods.modSource(f);
+            it.name = Mods.modName(f);
+            it.icon = iconOf(f);
+        } catch (RuntimeException strangeInfo) { }     // still shown, by its file name
+        return it;
+    }
+
+    private static final int ICON = 36;
+    private final Map<String, Optional<ImageIcon>> ownIcons = new ConcurrentHashMap<>();
+
+    /** A mod's own picture at the size of the list, or null. Remembered until the jar changes. */
+    private ImageIcon iconOf(Path jar) {
+        return ownIcons.computeIfAbsent(jar + "|" + LauncherGui.modMs(jar), k -> Optional.ofNullable(Mods.iconImage(jar))
+                .map(img -> new ImageIcon(img.getScaledInstance(ICON, ICON, Image.SCALE_SMOOTH)))).orElse(null);
     }
 
     void refreshMods() {
@@ -397,13 +392,13 @@ final class ContentTab {
     /** A Dawn-style content row: icon, name + by-author · source, type badge, version, update/gear/toggle/remove. */
     JComponent contentRow(CItem it) {
         boolean disabled = !it.enabled;
-        JPanel cardP = app.roundCard(false);
+        JPanel cardP = app.roundCard(null);
         cardP.setLayout(new BorderLayout(14, 0));
         cardP.setBorder(new EmptyBorder(8, 14, 8, 12));
         cardP.setMaximumSize(new Dimension(Integer.MAX_VALUE, 64));
 
         JLabel tile = it.icon != null
-                ? new JLabel(new ImageIcon(it.icon.getScaledInstance(36, 36, Image.SCALE_SMOOTH)))
+                ? new JLabel(it.icon)
                 : new JLabel(new ImageIcon(app.makeLetterTile(
                         it.name.isBlank() ? "?" : it.name.substring(0, 1).toUpperCase(), 36,
                         disabled ? new Color(0x55585F) : kindColor(it.kind))));
@@ -412,29 +407,20 @@ final class ContentTab {
         pick.setOpaque(false);
         pick.setToolTipText("Tick several to change them together");
         pick.addActionListener(e -> { if (pick.isSelected()) selected.add(it.file); else selected.remove(it.file); updateSelectBar(); });
-        JPanel west = new JPanel(new BorderLayout(8, 0));
-        west.setOpaque(false);
+        JPanel west = clear(new BorderLayout(8, 0));
         west.add(pick, BorderLayout.WEST);
         west.add(tile, BorderLayout.CENTER);
         cardP.add(west, BorderLayout.WEST);
 
-        JPanel txt = new JPanel();
-        txt.setOpaque(false);
-        txt.setLayout(new BoxLayout(txt, BoxLayout.Y_AXIS));
-        JLabel name = new JLabel(it.name);
-        name.setForeground(disabled ? MUTED : TEXT);
-        name.setFont(font(DISPLAY_FAMILY, Font.BOLD, 15));
-        name.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JPanel txt = column();
+        JLabel name = label(it.name, disabled ? MUTED : TEXT, font(DISPLAY_FAMILY, Font.BOLD, 15));
         // Subline is just the source word — "Custom" or "Modrinth" (no author clutter).
-        JLabel subL = app.muted(it.source);
-        subL.setFont(font(UI_FAMILY, Font.PLAIN, 12));
-        subL.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JLabel subL = label(it.source, MUTED, font(UI_FAMILY, Font.PLAIN, 12));
         txt.add(name); txt.add(Box.createVerticalStrut(2)); txt.add(subL);
         cardP.add(txt, BorderLayout.CENTER);
 
         // right cluster: [REALITY] · type badge · version · update · gear · toggle · remove
-        JPanel east = new JPanel(new FlowLayout(FlowLayout.RIGHT, 7, 0));
-        east.setOpaque(false);
+        JPanel east = clear(new FlowLayout(FlowLayout.RIGHT, 7, 0));
         boolean builtin = ProfileWizard.isRealityMod(it.id);
         if (builtin) east.add(app.badge("REALITY", disabled ? new Color(0x3A3F4A) : ACCENT, Color.WHITE));
         east.add(app.badge(kindLabel(it.kind), disabled ? new Color(0x3A3F4A) : kindColor(it.kind), Color.WHITE));
@@ -586,11 +572,11 @@ final class ContentTab {
         new Thread(() -> {
             List<CItem> mods = new ArrayList<>();
             scanInto(mods, dir, Kind.MOD);
-            java.util.Map<Path, String> found = new java.util.HashMap<>();
+            Map<Path, String> found = new HashMap<>();
             String problem = null;
             try { for (Mods.Available a : Mods.findUpdates(mods.stream().map(it -> it.file).toList(), p.version)) found.put(a.jar(), a.newVersion()); }
             catch (Exception ex) { problem = GameRunner.reason(ex); }
-            java.util.Set<Path> reality = new java.util.HashSet<>();
+            Set<Path> reality = new HashSet<>();
             for (CItem it : mods) {
                 Path newer = RealityModUpdates.newerCopy(it.file, p.version);
                 if (newer != null) { reality.add(it.file); found.put(it.file, Mods.modVersion(newer)); }
@@ -619,7 +605,7 @@ final class ContentTab {
     }
 
     /** Shows the mods with a newer version and lets the player tick which ones to update. */
-    private List<CItem> pickUpdates(Config.Profile p, List<CItem> mods, java.util.Map<Path, String> newVersions) {
+    private List<CItem> pickUpdates(Config.Profile p, List<CItem> mods, Map<Path, String> newVersions) {
         if (mods.isEmpty()) { app.info("All your mods are up to date."); return List.of(); }
         mods.sort((a, b) -> a.name.compareToIgnoreCase(b.name));
         JPanel list = new JPanel();
@@ -643,16 +629,15 @@ final class ContentTab {
         form.add(sc, BorderLayout.CENTER);
         form.add(all, BorderLayout.SOUTH);
         Object[] options = {"Update", "Cancel"};
-        JOptionPane pane = new JOptionPane(form, JOptionPane.PLAIN_MESSAGE, JOptionPane.DEFAULT_OPTION, null, options, options[0]);
-        app.showTop(pane, "Mod updates");
+        Object answer = app.ask(form, JOptionPane.PLAIN_MESSAGE, "Mod updates", options, options[0]);
         List<CItem> chosen = new ArrayList<>();
-        if (options[0].equals(pane.getValue()))
+        if (options[0].equals(answer))
             for (int i = 0; i < boxes.size(); i++) if (boxes.get(i).isSelected()) chosen.add(mods.get(i));
         return chosen;
     }
 
     void toggleLock(CItem it) {
-        java.util.Set<String> locked = app.config.selected().lockedMods;
+        Set<String> locked = app.config.selected().lockedMods;
         if (!locked.remove(it.id)) locked.add(it.id);
         app.config.save();
         refreshMods();
@@ -687,7 +672,7 @@ final class ContentTab {
 
     /** Updates every mod in the list and returns the message to show. */
     static String updateAll(List<CItem> mods, Path dir, String mcVersion) {
-        java.util.Map<Path, Mods.UpdateResult> results;
+        Map<Path, Mods.UpdateResult> results;
         try { results = Mods.updateMods(mods.stream().map(it -> it.file).toList(), dir, mcVersion); }
         catch (Exception ex) { return "No mods were updated: " + ex.getMessage() + "."; }
         int updated = 0, own = 0;
@@ -743,12 +728,6 @@ final class ContentTab {
         refreshMods();
     }
 
-    void addMod() {
-        File[] sel = app.pickFilesNative("Add mod jars", true, "jar");
-        if (sel.length == 0) return;
-        copyJars(sel);
-    }
-
     void copyJars(File[] files) {
         try {
             Path dir = modsDir();
@@ -767,27 +746,6 @@ final class ContentTab {
         refreshMods();
     }
 
-    void toggleModFile(Path f) {
-        if (f == null) return;
-        try {
-            String n = f.getFileName().toString();
-            Path target = n.endsWith(".disabled")
-                    ? f.resolveSibling(n.replace(".jar.disabled", ".jar"))
-                    : f.resolveSibling(n + ".disabled");
-            Files.move(f, target, StandardCopyOption.REPLACE_EXISTING);
-        } catch (Exception ex) {
-            app.info("Couldn't toggle mod: " + ex.getMessage());
-        }
-        refreshMods();
-    }
-
-    void removeModFile(Path f) {
-        if (f == null) return;
-        if (!app.confirm("Remove " + Mods.displayName(f) + "?")) return;
-        try { Files.deleteIfExists(f); } catch (Exception ex) { app.info("Couldn't remove: " + ex.getMessage()); }
-        refreshMods();
-    }
-
     /**
      * "Open folder": opens File Explorer straight at the folder for the tab you're on
      * (Mods tab -> mods, Resource Packs -> resourcepacks, Shaders -> shaderpacks,
@@ -798,17 +756,8 @@ final class ContentTab {
             case "Mods" -> app.openSub("mods");
             case "Resource Packs" -> app.openSub("resourcepacks");
             case "Shaders" -> app.openSub("shaderpacks");
-            default -> openModsFolder();
+            default -> app.openFolderPath(app.gameDir());
         }
     }
 
-    /** Opens the active profile's whole folder (worlds, mods, config, resourcepacks). */
-    void openModsFolder() {
-        try {
-            Path dir = LauncherGui.ROOT.resolve(app.config.selected().gameDir);
-            app.openFolderPath(dir);
-        } catch (Exception ex) {
-            app.info("Couldn't open folder: " + ex.getMessage());
-        }
-    }
 }

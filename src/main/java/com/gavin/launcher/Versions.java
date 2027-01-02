@@ -5,9 +5,7 @@ import java.awt.*;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Set;
 
 import static com.gavin.launcher.Theme.*;
 
@@ -58,9 +56,9 @@ final class Versions {
      */
     String fillVersionBox(JComboBox<String> box) {
         box.removeAllItems();
-        java.util.List<String> installed = Launcher.installedVersions().stream()
+        List<String> installed = Launcher.installedVersions().stream()
                 .sorted(Versions::versionCompare).toList();
-        java.util.List<String> releases = new ArrayList<>(), snaps = new ArrayList<>();
+        List<String> releases = new ArrayList<>(), snaps = new ArrayList<>();
         synchronized (app.onlineCache) {
             for (String v : app.onlineCache) {
                 if (installed.contains(v)) continue;
@@ -105,24 +103,6 @@ final class Versions {
             }
         });
         return firstReal != null ? firstReal : "26.2";
-    }
-
-    /** Installed + online versions (snapshots filtered by the setting), newest first. */
-    List<String> versionChoices() {
-        Set<String> ids = new LinkedHashSet<>(Launcher.installedVersions());
-        synchronized (app.onlineCache) {
-            for (String v : app.onlineCache) {
-                boolean snap = v.contains("w") || v.contains("-pre") || v.contains("-rc") || v.contains("snapshot");
-                if (!snap || app.config.showSnapshots) ids.add(v);
-            }
-        }
-        return ids.stream().sorted(Versions::versionCompare).toList();
-    }
-
-    String versionDefault() {
-        List<String> c = versionChoices();
-        if (c.contains("26.2")) return "26.2";
-        return c.isEmpty() ? "26.2" : c.get(0);
     }
 
     static int versionCompare(String a, String b) {

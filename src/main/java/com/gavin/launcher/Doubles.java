@@ -5,7 +5,9 @@ import java.awt.*;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -54,7 +56,7 @@ final class Doubles {
             }
             for (List<Path> same : byContents.values()) {
                 if (same.size() < 2) continue;
-                same.sort(java.util.Comparator.comparingInt(p -> p.getFileName().toString().length()));
+                same.sort(Comparator.comparingInt(p -> p.getFileName().toString().length()));
                 out.add(new Group(same.get(0).getFileName().toString(), same));
             }
         }
@@ -75,7 +77,7 @@ final class Doubles {
         JPanel list = new JPanel();
         list.setLayout(new BoxLayout(list, BoxLayout.Y_AXIS));
         List<List<JRadioButton>> picks = new ArrayList<>();
-        java.text.SimpleDateFormat date = new java.text.SimpleDateFormat("MMM d, yyyy");
+        SimpleDateFormat date = new SimpleDateFormat("MMM d, yyyy");
         for (Group g : groups) {
             JLabel title = new JLabel("You have " + g.copies.size() + " of these: " + g.name);
             title.setFont(title.getFont().deriveFont(Font.BOLD));
@@ -101,9 +103,8 @@ final class Doubles {
                 + "The ones you don't keep go to the Recycle Bin.</html>"), BorderLayout.NORTH);
         form.add(sc, BorderLayout.CENTER);
         Object[] options = {"Remove the duplicates", "Not now"};
-        JOptionPane pane = new JOptionPane(form, JOptionPane.QUESTION_MESSAGE, JOptionPane.DEFAULT_OPTION, null, options, options[1]);
-        app.showTop(pane, "Duplicates found");
-        if (!options[0].equals(pane.getValue())) return null;
+        Object answer = app.ask(form, JOptionPane.QUESTION_MESSAGE, "Duplicates found", options, options[1]);
+        if (!options[0].equals(answer)) return null;
         List<Path> remove = new ArrayList<>();
         for (int g = 0; g < groups.size(); g++)
             for (int i = 0; i < picks.get(g).size(); i++)

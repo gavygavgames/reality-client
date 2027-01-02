@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.util.List;
 import java.util.Map;
 
 /** What a world's level.dat says about it, and copying whole worlds. Unknown parts are "". */
@@ -70,7 +71,7 @@ record WorldInfo(String name, String mode, String version) {
             throw e;
         }
         String mode = of(target).mode.toLowerCase();       // or the server would turn a creative world into survival
-        if (java.util.List.of("survival", "creative", "adventure", "spectator").contains(mode)) ServerProps.put(serverDir, Map.of("gamemode", () -> mode));
+        if (List.of("survival", "creative", "adventure", "spectator").contains(mode)) ServerProps.put(serverDir, Map.of("gamemode", () -> mode));
     }
 
     /** A folder with this name that isn't used yet. */

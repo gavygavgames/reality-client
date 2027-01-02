@@ -4,8 +4,14 @@ import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
+import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -13,17 +19,31 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
+import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Queue;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.IntConsumer;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 
 /**
  * GavinLauncher -- Milestone 1: a minimal Minecraft launcher.
@@ -46,10 +66,13 @@ public final class Launcher {
     private static final String ASSET_HOST = "https://resources.download.minecraft.net/";
 
     private static final Gson GSON = new Gson();
-    private static final HttpClient HTTP = HttpClient.newBuilder()
-            .followRedirects(HttpClient.Redirect.NORMAL)
-            .connectTimeout(java.time.Duration.ofSeconds(10))
-            .build();
+    /** Made at the first download, because it takes long enough to notice when the window opens. */
+    private static final class Web {
+        static final HttpClient HTTP = HttpClient.newBuilder()
+                .followRedirects(HttpClient.Redirect.NORMAL)
+                .connectTimeout(Duration.ofSeconds(10))
+                .build();
+    }
 
     // Where everything lives (kept inside the project so it's easy to find / wipe).
     private static final Path ROOT = Path.of("run");
@@ -82,7 +105,7 @@ public final class Launcher {
     /** Splits typed options on spaces; "quotes" keep one together. */
     static List<String> splitArgs(String typed) {
         List<String> out = new ArrayList<>();
-        var m = java.util.regex.Pattern.compile("(?:[^\\s\"]|\"[^\"]*\")+").matcher(typed);
+        var m = Pattern.compile("(?:[^\\s\"]|\"[^\"]*\")+").matcher(typed);
         while (m.find()) out.add(m.group().replace("\"", ""));
         return out;
     }
@@ -112,16 +135,16 @@ public final class Launcher {
      * which Dawn re-injects into its profiles. We rename it to {@code .disabled} before
      * every launch, so a profile shared with Dawn still starts cleanly in Reality Client.
      */
-    private static void disableIncompatibleMods(java.nio.file.Path modsDir) {
+    private static void disableIncompatibleMods(Path modsDir) {
         if (!Files.isDirectory(modsDir)) return;
-        try (java.util.stream.Stream<java.nio.file.Path> s = Files.list(modsDir)) {
-            for (java.nio.file.Path p : s.toList()) {
+        try (Stream<Path> s = Files.list(modsDir)) {
+            for (Path p : s.toList()) {
                 String n = p.getFileName().toString().toLowerCase(Locale.ROOT);
                 if (!n.endsWith(".jar")) continue;
                 if (n.startsWith("dawn-client") || n.equals("feather.jar")) {
                     try {
                         Files.move(p, p.resolveSibling(p.getFileName().toString() + ".disabled"),
-                                java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                                StandardCopyOption.REPLACE_EXISTING);
                         System.out.println("  (disabled incompatible mod: " + p.getFileName() + ")");
                     } catch (Exception e) {
                         System.out.println("  (couldn't disable " + p.getFileName() + ": " + e.getMessage() + ")");
@@ -132,9 +155,9 @@ public final class Launcher {
     }
 
     /** Every running game process — so closing the launcher closes the game(s). */
-    private static final java.util.List<Process> RUNNING = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private static final List<Process> RUNNING = new CopyOnWriteArrayList<>();
     /** Running games keyed by an instance key (e.g. profile name) so one can be stopped. */
-    private static final java.util.Map<String, Process> PROCESSES = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Map<String, Process> PROCESSES = new ConcurrentHashMap<>();
 
     /** Close the game launched under this key like its own X button would, so the world saves first. Waits for it. */
     static void stop(String key) {
@@ -248,11 +271,6 @@ public final class Launcher {
 
     // --------------------------------------------------------------- install
 
-    /** Returns every release version id from Mojang, newest first (for the GUI dropdown). */
-    static List<String> onlineReleases() throws Exception {
-        return onlineVersions(false);
-    }
-
     /** Version ids from Mojang, newest first; includes snapshots when asked. */
     static List<String> onlineVersions(boolean includeSnapshots) throws Exception {
         JsonObject manifest = GSON.fromJson(getString(MANIFEST), JsonObject.class);
@@ -288,11 +306,11 @@ public final class Launcher {
     /** False only when Mojang's download server can't be reached at all. */
     static boolean hasInternet() throws InterruptedException {
         try {
-            HTTP.send(HttpRequest.newBuilder(URI.create(MANIFEST)).timeout(java.time.Duration.ofSeconds(15))
+            Web.HTTP.send(HttpRequest.newBuilder(URI.create(MANIFEST)).timeout(Duration.ofSeconds(15))
                     .method("HEAD", HttpRequest.BodyPublishers.noBody()).build(),
                     HttpResponse.BodyHandlers.discarding());
             return true;
-        } catch (java.io.IOException e) {
+        } catch (IOException e) {
             return false;
         }
     }
@@ -305,7 +323,7 @@ public final class Launcher {
         JsonObject v = GSON.fromJson(Files.readString(versionJson), JsonObject.class);
         try {
             installFiles(v, version);
-        } catch (java.io.IOException e) {
+        } catch (IOException e) {
             throw new NotDownloadedException("Minecraft " + version);
         }
         return v;
@@ -313,7 +331,7 @@ public final class Launcher {
 
     /** True if this version understands --disableMultiplayer (older ones ignore it). */
     static boolean canDisableMultiplayer(String version) throws Exception {
-        try (var jar = new java.util.zip.ZipFile(VERSIONS.resolve(version).resolve(version + ".jar").toFile())) {
+        try (var jar = new ZipFile(VERSIONS.resolve(version).resolve(version + ".jar").toFile())) {
             ZipEntry main = jar.getEntry("net/minecraft/client/main/Main.class");
             if (main == null) return false;
             try (InputStream in = jar.getInputStream(main)) {
@@ -361,7 +379,7 @@ public final class Launcher {
         // 2) libraries (+ extract any natives)
         AtomicInteger libCount = new AtomicInteger();
         JsonArray libs = v.getAsJsonArray("libraries");
-        together(8, libs.asList().stream().map(e -> (java.util.concurrent.Callable<?>) () -> {
+        together(8, libs.asList().stream().map(e -> (Callable<?>) () -> {
             if (installLibrary(e.getAsJsonObject(), version)) libCount.incrementAndGet();
             return null;
         }).toList(), n -> progress("Libraries", n, libs.size()));
@@ -414,8 +432,8 @@ public final class Launcher {
     private static void extractNatives(Path jar, String version) throws Exception {
         Path out = NATIVES.resolve(version);
         Files.createDirectories(out);
-        try (var zip = new java.util.zip.ZipFile(jar.toFile())) {
-            for (ZipEntry entry : java.util.Collections.list(zip.entries())) {
+        try (var zip = new ZipFile(jar.toFile())) {
+            for (ZipEntry entry : Collections.list(zip.entries())) {
                 String n = entry.getName();
                 if (entry.isDirectory() || n.startsWith("META-INF")) continue;
                 if (n.endsWith(".dll") || n.endsWith(".so") || n.endsWith(".dylib")) {
@@ -439,7 +457,7 @@ public final class Launcher {
         AtomicInteger done = new AtomicInteger();
         System.out.println("  downloading " + total + " asset objects...");
 
-        java.util.Queue<String> failed = new java.util.concurrent.ConcurrentLinkedQueue<>();
+        Queue<String> failed = new ConcurrentLinkedQueue<>();
         ExecutorService pool = Executors.newFixedThreadPool(16);
         for (Map.Entry<String, JsonElement> e : objects.entrySet()) {
             String hash = e.getValue().getAsJsonObject().get("hash").getAsString();
@@ -465,7 +483,7 @@ public final class Launcher {
         }
         if (!failed.isEmpty()) {
             System.out.println("  !! assets failed: " + failed);
-            throw new java.io.IOException(failed.size() + " game file" + (failed.size() == 1 ? "" : "s")
+            throw new IOException(failed.size() + " game file" + (failed.size() == 1 ? "" : "s")
                     + " couldn't be downloaded. Check your internet and press Play again.");
         }
         System.out.println("  assets ok");
@@ -524,7 +542,7 @@ public final class Launcher {
             }
         }
         cp.add(clientJar.toAbsolutePath().toString());
-        String classpath = String.join(java.io.File.pathSeparator, cp);
+        String classpath = String.join(File.pathSeparator, cp);
 
         // The manifest points -D props at natives subfolders (…/java, …/jna, …/lwjgl, …/netty);
         // create them so each library has a writable dir to self-extract into.
@@ -649,8 +667,8 @@ public final class Launcher {
         if (instanceKey != null) PROCESSES.put(instanceKey, p);
         progress(STARTED, 1, 1);
         int code;
-        try (var reader = new java.io.BufferedReader(
-                new java.io.InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
+        try (var reader = new BufferedReader(
+                new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
             String line;
             while ((line = reader.readLine()) != null) System.out.println(line);  // stream game/server logs
             code = p.waitFor();
@@ -717,14 +735,14 @@ public final class Launcher {
     static Path versionsDir() { return VERSIONS; }
 
     /** Runs jobs several at a time and waits for all of them. Stops at the first problem, or when Stop is pressed. */
-    static void together(int atOnce, List<? extends java.util.concurrent.Callable<?>> jobs, java.util.function.IntConsumer done) throws Exception {
+    static void together(int atOnce, List<? extends Callable<?>> jobs, IntConsumer done) throws Exception {
         ExecutorService pool = Executors.newFixedThreadPool(atOnce);
         try {
-            var finished = new java.util.concurrent.ExecutorCompletionService<Object>(pool);
+            var finished = new ExecutorCompletionService<Object>(pool);
             for (var job : jobs) finished.submit(() -> job.call());
             for (int i = 1; i <= jobs.size(); i++) {
                 try { finished.take().get(); }
-                catch (java.util.concurrent.ExecutionException ex) {
+                catch (ExecutionException ex) {
                     if (ex.getCause() instanceof Exception e) throw e;
                     throw new RuntimeException(ex.getCause());
                 }
@@ -745,8 +763,8 @@ public final class Launcher {
         try {
             Files.write(part, data);
             if (sha1 != null && !sha1.equals(sha1(part)))
-                throw new java.io.IOException("a download was damaged: " + dest.getFileName());
-            Files.move(part, dest, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                throw new IOException("a download was damaged: " + dest.getFileName());
+            Files.move(part, dest, StandardCopyOption.REPLACE_EXISTING);
             if (sha1 != null) CHECKED.add(dest, sha1);
         } finally {
             Files.deleteIfExists(part);
@@ -757,11 +775,18 @@ public final class Launcher {
         return new String(getBytes(url), StandardCharsets.UTF_8);
     }
 
-    static byte[] getBytes(String url) throws Exception {
-        HttpRequest req = HttpRequest.newBuilder(URI.create(url))
+    /** A picture from the internet, or null when it isn't one Java can read. */
+    static BufferedImage getImage(String url) throws Exception {
+        return ImageIO.read(new ByteArrayInputStream(getBytes(url, Duration.ofSeconds(15))));
+    }
+
+    static byte[] getBytes(String url) throws Exception { return getBytes(url, Duration.ofHours(1)); }
+
+    private static byte[] getBytes(String url, Duration most) throws Exception {
+        HttpRequest req = HttpRequest.newBuilder(URI.create(url)).timeout(most)
                 .header("User-Agent", "GavinLauncher/1.0")
                 .GET().build();
-        HttpResponse<byte[]> resp = HTTP.send(req, HttpResponse.BodyHandlers.ofByteArray());
+        HttpResponse<byte[]> resp = Web.HTTP.send(req, HttpResponse.BodyHandlers.ofByteArray());
         if (resp.statusCode() != 200) {
             throw new RuntimeException("HTTP " + resp.statusCode() + " for " + url);
         }
@@ -770,10 +795,10 @@ public final class Launcher {
 
     /** POSTs JSON and returns the reply, or null when the server says "not found". */
     static String postJson(String url, String json) throws Exception {
-        HttpRequest req = HttpRequest.newBuilder(URI.create(url)).timeout(java.time.Duration.ofSeconds(30))
+        HttpRequest req = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(30))
                 .header("User-Agent", "GavinLauncher/1.0").header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(json)).build();
-        HttpResponse<String> resp = HTTP.send(req, HttpResponse.BodyHandlers.ofString());
+        HttpResponse<String> resp = Web.HTTP.send(req, HttpResponse.BodyHandlers.ofString());
         if (resp.statusCode() == 404) return null;
         if (resp.statusCode() != 200) throw new RuntimeException("HTTP " + resp.statusCode() + " for " + url);
         return resp.body();
