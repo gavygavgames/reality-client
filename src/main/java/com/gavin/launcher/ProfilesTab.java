@@ -82,7 +82,6 @@ final class ProfilesTab {
         JButton edit = app.smallButton("Edit");
         JButton dup = app.smallButton("Duplicate");
         JButton del = app.smallButton("Delete");
-        JButton use = app.smallButton("Set active");
         JButton undo = app.smallButton("Undo changes");
         undo.setToolTipText("Go back to how the active profile's mods and settings were");
         undo.addActionListener(e -> undoDialog(app.config.selected()));
@@ -92,21 +91,15 @@ final class ProfilesTab {
         JButton copy = app.smallButton("Copy settings");
         copy.setToolTipText("Copy keybinds or video settings from one profile to another");
         copy.addActionListener(e -> copySettingsDialog());
-        buttons.add(edit); buttons.add(dup); buttons.add(del); buttons.add(use); buttons.add(copy); buttons.add(undo); buttons.add(folder);
+        buttons.add(edit); buttons.add(dup); buttons.add(del); buttons.add(copy); buttons.add(undo); buttons.add(folder);
         root.add(buttons, BorderLayout.SOUTH);
 
-        dup.addActionListener(e -> {
-            if (app.selProfile >= 0 && app.selProfile < app.config.profiles.size())
-                duplicateProfile(app.config.profiles.get(app.selProfile));
-        });
-        edit.addActionListener(e -> {
-            if (app.selProfile >= 0 && app.selProfile < app.config.profiles.size()
-                    && app.profileWizard.editProfileDialog(app.config.profiles.get(app.selProfile))) refreshProfiles();
-        });
+        // these work on the profile with the outline
+        dup.addActionListener(e -> duplicateProfile(app.config.selected()));
+        edit.addActionListener(e -> { if (app.profileWizard.editProfileDialog(app.config.selected())) refreshProfiles(); });
         del.addActionListener(e -> {
-            if (app.selProfile < 0 || app.selProfile >= app.config.profiles.size()) return;
             if (app.config.profiles.size() == 1) { app.info("You need at least one profile."); return; }
-            Config.Profile p = app.config.profiles.get(app.selProfile);
+            Config.Profile p = app.config.selected();
             if (app.profilesRunning.contains(p.name)) { app.info("Close Minecraft (" + p.name + ") first."); return; }
             Object choice = deleteChoice(p);
             if (choice != null) {
@@ -114,14 +107,12 @@ final class ProfilesTab {
                     try { removeFiles(p); }
                     catch (Exception ex) { app.info("The profile was kept: " + ex.getMessage() + "."); return; }
                 }
-                app.config.profiles.remove(app.selProfile);
-                if (app.config.selectedProfile.equals(p.name)) app.config.selectedProfile = app.config.profiles.get(0).name;
-                app.selProfile = 0;
+                app.config.profiles.remove(p);
+                app.config.selectedProfile = app.config.profiles.get(0).name;
                 app.config.save();
                 refreshProfiles();
             }
         });
-        use.addActionListener(e -> setActiveProfile(app.selProfile));
         return root;
     }
 
@@ -179,11 +170,9 @@ final class ProfilesTab {
     void moveProfile(Config.Profile p, Config.Profile onto) {
         if (p == onto) return;
         List<Config.Profile> all = app.config.profiles;
-        Config.Profile picked = app.selProfile >= 0 && app.selProfile < all.size() ? all.get(app.selProfile) : p;
         int at = all.indexOf(onto);
         all.remove(p);
         all.add(at, p);
-        app.selProfile = all.indexOf(picked);
         app.config.save();
         refreshProfiles();
     }
@@ -386,14 +375,13 @@ final class ProfilesTab {
 
     JComponent profileCard(Config.Profile p, int index, boolean onHome) {
         boolean active = p.name.equals(app.config.selectedProfile);
-        boolean sel = index == app.selProfile;
         boolean running = app.profilesRunning.contains(p.name);
         final boolean[] hov = {false};
 
         JPanel cardP = new JPanel(new BorderLayout(14, 0)) {
             @Override protected void paintComponent(Graphics g) {
                 Graphics2D g2 = smooth(g);
-                g2.setColor(sel ? SEL : (hov[0] ? SELHOVER : PANEL));
+                g2.setColor(active ? SEL : (hov[0] ? SELHOVER : PANEL));
                 g2.fillRoundRect(0, 0, getWidth(), getHeight(), 14, 14);
                 // custom banner image (cover-fit, clipped to the rounded card) + dark overlay for text
                 BufferedImage banner = bannerFor(p.bannerPath);
@@ -411,8 +399,6 @@ final class ProfilesTab {
                 } else if (active) {
                     g2.setColor(ACCENT);
                     g2.fillRoundRect(0, 6, 5, getHeight() - 12, 4, 4);
-                    if (sel) { g2.setStroke(new BasicStroke(1.5f)); g2.drawRoundRect(1, 1, getWidth() - 3, getHeight() - 3, 14, 14); }
-                } else if (sel) {
                     outline(g2, this, ACCENT, 1.5f, 14);
                 }
                 g2.dispose();
@@ -487,7 +473,6 @@ final class ProfilesTab {
             public void mouseExited(MouseEvent e) { hov[0] = false; cardP.repaint(); }
             public void mouseClicked(MouseEvent e) {
                 // Single click opens/activates (more responsive — no double-click needed).
-                app.selProfile = index;
                 setActiveProfile(index);
                 app.showCard("mods");   // open the clicked profile's content (mods + packs + worlds)
             }
@@ -606,7 +591,7 @@ final class ProfilesTab {
                 if (!card.getBounds().contains(e.getPoint())) { hov[0] = false; card.repaint(); }
             }
             public void mouseClicked(MouseEvent e) {
-                app.selProfile = index; setActiveProfile(index); app.showCard("mods");
+                setActiveProfile(index); app.showCard("mods");
             }
             public void mouseDragged(MouseEvent e) {
                 Component under = profileCardHost.getComponentAt(SwingUtilities.convertPoint(e.getComponent(), e.getPoint(), profileCardHost));
@@ -697,8 +682,6 @@ final class ProfilesTab {
     }
 
     void refreshProfiles() {
-        if (app.selProfile >= app.config.profiles.size()) app.selProfile = app.config.profiles.size() - 1;
-        if (app.selProfile < 0) app.selProfile = 0;
         updateProfileCounts();
         // Only the screen that's open is rebuilt; the others are when you go to them.
         if (profileCardHost != null && app.currentCard.equals("profiles")) {

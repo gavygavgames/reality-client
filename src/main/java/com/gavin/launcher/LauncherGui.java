@@ -87,7 +87,6 @@ public final class LauncherGui {
     Timer logFlushTimer;                      // batches appends so the game can't flood the UI
     static final int LOG_MAX_CHARS = 200_000;             // cap the log pane so it never grows unbounded
     JProgressBar progress;
-    int selProfile = 0;
     // profile pickers on the content/worlds/logs tabs, all synced to the active profile
     JComboBox<String> contentProfileBox, worldProfileBox, logProfileBox;
     boolean syncingProfileBox = false;   // guards the pickers during programmatic refill
@@ -426,11 +425,13 @@ public final class LauncherGui {
 
         ImageIcon logoIcon = loadScaledIcon("reality-content/logo.png", 30);
         JLabel logo = logoIcon != null
-                ? new JLabel("  Reality Client", logoIcon, SwingConstants.LEFT)
+                ? new JLabel("Reality Client", logoIcon, SwingConstants.LEFT)
                 : new JLabel("<html><span style='color:" + hex(ACCENT) + "'>❖</span> Reality <b>Client</b></html>");
         logo.setIconTextGap(8);
         logo.setForeground(TEXT);
-        logo.setFont(font(DISPLAY_FAMILY, Font.BOLD, 16));
+        int size = 17, room = 196 - 20 - 6 - 30 - 8 - 6;       // sidebar without its edges, the picture and a bit of air
+        do logo.setFont(font(DISPLAY_FAMILY, Font.BOLD, --size));
+        while (size > 11 && logo.getFontMetrics(logo.getFont()).stringWidth("Reality Client") > room);     // some fonts are wide
         logo.setAlignmentX(Component.LEFT_ALIGNMENT);
         logo.setBorder(new EmptyBorder(4, 6, 18, 0));
         side.add(logo);
