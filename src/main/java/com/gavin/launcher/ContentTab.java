@@ -8,13 +8,19 @@ import java.awt.dnd.DnDConstants;
 import java.awt.dnd.DropTarget;
 import java.awt.dnd.DropTargetAdapter;
 import java.awt.dnd.DropTargetDropEvent;
-import java.awt.image.BufferedImage;
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Stream;
 
 import static com.gavin.launcher.Theme.*;
@@ -30,14 +36,14 @@ final class ContentTab {
     JTextField contentSearch; String contentFilter = "";
     String contentCat = "All";                 // All | Mods | Resource Packs | Shaders | Disabled
     final List<JButton> contentCatTabs = new ArrayList<>();
-    private final java.util.Set<Path> selected = new java.util.HashSet<>();
+    private final Set<Path> selected = new HashSet<>();
     private List<CItem> shownItems = List.of();
     private String sort = "Name";
     private JPanel selectBar;
     private JLabel selectLabel;
     int modsScanGen = 0;                        // guards against stale async mod scans
     /** Cache of downloaded+decoded catalog mod icons, keyed by url@size, so re-renders don't refetch. */
-    final java.util.Map<String, ImageIcon> modIconCache = new java.util.concurrent.ConcurrentHashMap<>();
+    final Map<String, ImageIcon> modIconCache = new ConcurrentHashMap<>();
 
     // =============================================================== MODS tab
 
@@ -53,22 +59,14 @@ final class ContentTab {
         // --- row 1: profile picker (left) + search (right) ---
         JPanel row1 = clear(new BorderLayout(10, 0));
         row1.setBorder(new EmptyBorder(10, 0, 2, 0));
-        JPanel left = clear(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        left.add(app.muted("Profile"));
         app.contentProfileBox = app.makeProfileBox(this::refreshMods);
-        left.add(app.contentProfileBox);
-        row1.add(left, BorderLayout.WEST);
+        row1.add(app.profilePicker(app.contentProfileBox), BorderLayout.WEST);
         contentSearch = new JTextField(16);
         contentSearch.putClientProperty("JTextField.placeholderText", "Search…");
         // Debounced: wait ~160ms after the last keystroke so fast typing doesn't rebuild the list each key.
-        javax.swing.Timer searchDebounce = new javax.swing.Timer(160, ev -> refreshMods());
+        Timer searchDebounce = new Timer(160, ev -> refreshMods());
         searchDebounce.setRepeats(false);
-        contentSearch.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
-            private void changed() { contentFilter = contentSearch.getText(); searchDebounce.restart(); }
-            public void insertUpdate(javax.swing.event.DocumentEvent e) { changed(); }
-            public void removeUpdate(javax.swing.event.DocumentEvent e) { changed(); }
-            public void changedUpdate(javax.swing.event.DocumentEvent e) { }
-        });
+        LauncherGui.onType(contentSearch, () -> { contentFilter = contentSearch.getText(); searchDebounce.restart(); });
         JPanel searchWrap = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
         JComboBox<String> sortBox = new JComboBox<>(new String[]{"Name", "Newest", "Type", "On first"});
         sortBox.addActionListener(e -> { sort = String.valueOf(sortBox.getSelectedItem()); refreshMods(); });
@@ -224,12 +222,12 @@ final class ContentTab {
         refreshMods();
     }
 
-    private static java.util.Comparator<CItem> order(String sort) {
-        java.util.Comparator<CItem> name = (a, b) -> a.name.compareToIgnoreCase(b.name);
+    private static Comparator<CItem> order(String sort) {
+        Comparator<CItem> name = (a, b) -> a.name.compareToIgnoreCase(b.name);
         return switch (sort) {
-            case "Newest" -> java.util.Comparator.comparingLong((CItem it) -> LauncherGui.modMs(it.file)).reversed().thenComparing(name);
-            case "Type" -> java.util.Comparator.comparing((CItem it) -> it.kind).thenComparing(name);
-            case "On first" -> java.util.Comparator.comparing((CItem it) -> !it.enabled).thenComparing(name);
+            case "Newest" -> Comparator.comparingLong((CItem it) -> LauncherGui.modMs(it.file)).reversed().thenComparing(name);
+            case "Type" -> Comparator.comparing((CItem it) -> it.kind).thenComparing(name);
+            case "On first" -> Comparator.comparing((CItem it) -> !it.enabled).thenComparing(name);
             default -> name;
         };
     }
@@ -314,11 +312,11 @@ final class ContentTab {
     }
 
     private static final int ICON = 36;
-    private final java.util.Map<String, java.util.Optional<ImageIcon>> ownIcons = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String, Optional<ImageIcon>> ownIcons = new ConcurrentHashMap<>();
 
     /** A mod's own picture at the size of the list, or null. Remembered until the jar changes. */
     private ImageIcon iconOf(Path jar) {
-        return ownIcons.computeIfAbsent(jar + "|" + LauncherGui.modMs(jar), k -> java.util.Optional.ofNullable(Mods.iconImage(jar))
+        return ownIcons.computeIfAbsent(jar + "|" + LauncherGui.modMs(jar), k -> Optional.ofNullable(Mods.iconImage(jar))
                 .map(img -> new ImageIcon(img.getScaledInstance(ICON, ICON, Image.SCALE_SMOOTH)))).orElse(null);
     }
 
@@ -394,7 +392,7 @@ final class ContentTab {
     /** A Dawn-style content row: icon, name + by-author · source, type badge, version, update/gear/toggle/remove. */
     JComponent contentRow(CItem it) {
         boolean disabled = !it.enabled;
-        JPanel cardP = app.roundCard(false);
+        JPanel cardP = app.roundCard(null);
         cardP.setLayout(new BorderLayout(14, 0));
         cardP.setBorder(new EmptyBorder(8, 14, 8, 12));
         cardP.setMaximumSize(new Dimension(Integer.MAX_VALUE, 64));
@@ -574,11 +572,11 @@ final class ContentTab {
         new Thread(() -> {
             List<CItem> mods = new ArrayList<>();
             scanInto(mods, dir, Kind.MOD);
-            java.util.Map<Path, String> found = new java.util.HashMap<>();
+            Map<Path, String> found = new HashMap<>();
             String problem = null;
             try { for (Mods.Available a : Mods.findUpdates(mods.stream().map(it -> it.file).toList(), p.version)) found.put(a.jar(), a.newVersion()); }
             catch (Exception ex) { problem = GameRunner.reason(ex); }
-            java.util.Set<Path> reality = new java.util.HashSet<>();
+            Set<Path> reality = new HashSet<>();
             for (CItem it : mods) {
                 Path newer = RealityModUpdates.newerCopy(it.file, p.version);
                 if (newer != null) { reality.add(it.file); found.put(it.file, Mods.modVersion(newer)); }
@@ -607,7 +605,7 @@ final class ContentTab {
     }
 
     /** Shows the mods with a newer version and lets the player tick which ones to update. */
-    private List<CItem> pickUpdates(Config.Profile p, List<CItem> mods, java.util.Map<Path, String> newVersions) {
+    private List<CItem> pickUpdates(Config.Profile p, List<CItem> mods, Map<Path, String> newVersions) {
         if (mods.isEmpty()) { app.info("All your mods are up to date."); return List.of(); }
         mods.sort((a, b) -> a.name.compareToIgnoreCase(b.name));
         JPanel list = new JPanel();
@@ -631,16 +629,15 @@ final class ContentTab {
         form.add(sc, BorderLayout.CENTER);
         form.add(all, BorderLayout.SOUTH);
         Object[] options = {"Update", "Cancel"};
-        JOptionPane pane = new JOptionPane(form, JOptionPane.PLAIN_MESSAGE, JOptionPane.DEFAULT_OPTION, null, options, options[0]);
-        app.showTop(pane, "Mod updates");
+        Object answer = app.ask(form, JOptionPane.PLAIN_MESSAGE, "Mod updates", options, options[0]);
         List<CItem> chosen = new ArrayList<>();
-        if (options[0].equals(pane.getValue()))
+        if (options[0].equals(answer))
             for (int i = 0; i < boxes.size(); i++) if (boxes.get(i).isSelected()) chosen.add(mods.get(i));
         return chosen;
     }
 
     void toggleLock(CItem it) {
-        java.util.Set<String> locked = app.config.selected().lockedMods;
+        Set<String> locked = app.config.selected().lockedMods;
         if (!locked.remove(it.id)) locked.add(it.id);
         app.config.save();
         refreshMods();
@@ -675,7 +672,7 @@ final class ContentTab {
 
     /** Updates every mod in the list and returns the message to show. */
     static String updateAll(List<CItem> mods, Path dir, String mcVersion) {
-        java.util.Map<Path, Mods.UpdateResult> results;
+        Map<Path, Mods.UpdateResult> results;
         try { results = Mods.updateMods(mods.stream().map(it -> it.file).toList(), dir, mcVersion); }
         catch (Exception ex) { return "No mods were updated: " + ex.getMessage() + "."; }
         int updated = 0, own = 0;

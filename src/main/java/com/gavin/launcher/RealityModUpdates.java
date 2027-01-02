@@ -3,10 +3,11 @@ package com.gavin.launcher;
 import com.google.gson.Gson;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -59,7 +60,7 @@ final class RealityModUpdates {
 
     /** Swaps installed Reality Mods for the launcher's newer copies. Returns the ones that didn't work. */
     static List<Path> install(List<Path> installed, String mcVersion) {
-        List<Path> failed = new java.util.ArrayList<>();
+        List<Path> failed = new ArrayList<>();
         for (Path old : installed) {
             Path jar = newerCopy(old, mcVersion);
             if (jar == null) continue;
@@ -69,9 +70,9 @@ final class RealityModUpdates {
                 Files.copy(jar, fresh, StandardCopyOption.REPLACE_EXISTING);
                 Files.delete(old);          // fails while the game is using it, and then nothing has changed
                 Files.move(fresh, dest, StandardCopyOption.REPLACE_EXISTING);
-            } catch (java.io.IOException inUse) {
+            } catch (IOException inUse) {
                 failed.add(old);
-                try { Files.deleteIfExists(fresh); } catch (java.io.IOException ignored) { }
+                try { Files.deleteIfExists(fresh); } catch (IOException ignored) { }
             }
         }
         return failed;

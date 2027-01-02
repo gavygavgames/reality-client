@@ -1,6 +1,6 @@
 # Reality Client — Project Handoff
 
-Last updated: 2026-12-30. Owner: Gavin (gavygavgames). This doc hands the project to another agent: what it is, how to build/ship it, what's done, and what's left.
+Last updated: 2027-01-02. Owner: Gavin (gavygavgames). This doc hands the project to another agent: what it is, how to build/ship it, what's done, and what's left.
 
 ## Working style (read first)
 - **Keep replies short.** No long summary reports after work.
@@ -70,6 +70,17 @@ Steps:
 
 > Note: the auto-mode classifier sometimes blocks `gh release create` / Copy-Item-to-Downloads. Run them as separate single commands; if still blocked, ask Gavin to approve or give him the command to run.
 
+### Faster start (new after 2.3)
+Java can save the launcher's loaded code in `run\startup.jsa`, which makes it open about a third faster. It needs two things that the installed app (and so the clean image) did not have in 2.3. Without them the launcher works the same, just without this extra speed. `gradlew packageExe` does both by itself. For the Inno Setup image, do this once:
+1. `runtime\bin\server\classes.jsa` must exist. Copy `java.exe` from a JDK with the SAME version as `runtime\release` says into `runtime\bin`, run `runtime\bin\java.exe -Xshare:dump`, then delete that `java.exe` again.
+2. `app\Reality Client.cfg`, under `[JavaOptions]`:
+   ```
+   java-options=-XX:+AutoCreateSharedArchive
+   java-options=-XX:SharedArchiveFile=$ROOTDIR\run\startup.jsa
+   java-options=-Dreality.startup=$ROOTDIR\run\startup.jsa
+   ```
+`startup.jsa` (about 25 MB) is made when the launcher closes the first time. `FastStart` deletes it when a jar in `app\` changed, because Java never replaces an old one itself. Tested on Linux only, not on Windows yet.
+
 ### .iss template (recreate if scratchpad is gone)
 ```
 #define MyAppName "Reality Client"
@@ -120,8 +131,9 @@ The UI used to be one ~5,200-line `LauncherGui.java`. It is now split into one f
 | `ServersTab.java` | Hosting local servers |
 | `WorldsTab.java`, `LogsTab.java`, `WardrobeTab.java`, `SettingsTab.java` | Those screens |
 | `Versions.java` | Minecraft version list + dropdowns |
-| `Theme.java` | Colours and fonts |
-| `NavButton`, `RoundButton`, `ToggleSwitch`, `GlyphIcon`, `BackgroundPanel`, `GradientPanel`, `VList`, `WrapLayout` | Small custom Swing widgets |
+| `Theme.java` | Colours, fonts, and building blocks every screen uses: `label`, `column`, `clear`, `scroll`, `smooth`, `outline`, `cover` |
+| `FastStart.java` | Keeps `run\startup.jsa` right, the file that makes the launcher open faster |
+| `NavButton`, `RoundButton`, `ToggleSwitch`, `GlyphIcon`, `GradientPanel`, `VList`, `WrapLayout` | Small custom Swing widgets |
 
 Screens reach shared things through `app.` (for example `app.config`, `app.info(...)`).
 
@@ -166,6 +178,8 @@ Screens reach shared things through `app.` (for example `app.config`, `app.info(
   - **Worlds**: `WorldInfo` reads `level.dat` (`Nbt`) and copies worlds; `giveToServer` keeps the server's old world as "old world".
   - **Update All / Update** (`Mods.updateMods`): a mod is matched to Modrinth by the exact file's SHA-1 (`/version_file/{hash}/update`), never by name or id, so Gavin's own mods (not on Modrinth) can't be swapped for someone else's. All new versions are downloaded first and checked together with `FabricVersion` against every enabled mod's `breaks`/`depends`; the ones that clash stay on their old version (Sodium on 26.2 waits for a newer Iris). Disabled mods stay disabled. If a jar is in use, nothing changes. Never go back to looking updates up by mod id.
   - "Open folder" button opens File Explorer right at the folder for the tab you're on (Mods tab -> mods, Resource Packs -> resourcepacks, Shaders -> shaderpacks, All/Disabled -> whole profile folder). No menu (user asked for it to just open Explorer).
+  - **Keeping it fast** (2027-01-02): never read files or make pictures on the window's thread. `ContentTab.scanInto` opens the jars several at once in the background and keeps the mod icons, `WorldsTab` uses 4 background threads for all worlds, `LauncherGui.newestFirst` reads each file date once. `BackgroundPanel` is gone: its drawing was completely covered and took about half of the paint time.
+  - **Shared helpers**, use these instead of writing it again: in `LauncherGui` `ask` (dialog with own buttons), `work` (slow job, then back to the window), `profilePicker`, `roundCard`, `onType`; `Launcher.getImage(url)` for pictures from the internet.
 - **Opening folders**: every "Open folder" / "Open" button goes through `LauncherGui.openFolderPath(path)`, which creates the folder and on Windows runs `explorer.exe <path>` (Desktop.open elsewhere). Use that helper for any new folder button.
 - **Shared folders** (`SharedFolders.java`, added after 2.2): `resourcepacks`, `shaderpacks`, `schematics` (Litematica) and `screenshots` live ONCE in `run\shared\<folder>`. Each profile's `run\profiles\<name>\<folder>` is a Windows directory junction (`mklink /J`, no admin needed; symlink on Mac/Linux) pointing there. Mods, config, worlds, options stay per profile.
   - Linked for every profile at startup (background thread), before each launch, after creating a profile, and after Duplicate (which skips the shared folders when copying).
@@ -237,7 +251,7 @@ Server / op tools:
 - **UI overhaul** — more vibrant / fuller look (biggest visual payoff).
 - **Per-version Java** — partially present (profile + global override fields); confirm/flesh out.
 - **Bedrock support** + version categories.
-- **More settings** + general optimization pass.
+- **More settings**.
 - **Animated banner imports** (GIF/short-video profile banners — capes/skins already animate; banners don't yet).
 
 ### In-game Reality mods roadmap

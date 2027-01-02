@@ -7,8 +7,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import static com.gavin.launcher.Theme.*;
@@ -26,7 +30,7 @@ final class ProfileWizard {
      * and are auto-installed into every provisioned profile. (Loaf/Catt deliberately
      * excluded — not shipped as built-ins.)
      */
-    static final java.util.Map<String, String> REALITY_MODS = new java.util.LinkedHashMap<>() {{
+    static final Map<String, String> REALITY_MODS = new LinkedHashMap<>() {{
         put("realitycore", "Reality Core (in-game menu — Right Shift)");
         put("coordsonly",  "Coords Only");
         put("pvpmod",      "PvP HUD (armor, durability + potions)");
@@ -57,12 +61,12 @@ final class ProfileWizard {
         try {
             Files.createDirectories(modsDir);
             // ids already installed (enabled or disabled) so we don't double-add
-            java.util.Set<String> present = new java.util.HashSet<>();
+            Set<String> present = new HashSet<>();
             try (Stream<Path> s = Files.list(modsDir)) {
                 for (Path f : s.filter(Files::isRegularFile).toList()) {
                     String id = Mods.modId(f);
                     if (id.isBlank()) continue;
-                    var built = java.util.regex.Pattern.compile("-mc(\\d+(\\.\\d+)*)\\.jar(\\.disabled)?$").matcher(f.getFileName().toString());
+                    var built = Pattern.compile("-mc(\\d+(\\.\\d+)*)\\.jar(\\.disabled)?$").matcher(f.getFileName().toString());
                     if (isRealityMod(id) && built.find() && !built.group(1).equals(mcVersion)) {
                         Files.delete(f);
                         System.out.println("  - " + f.getFileName() + " (built for another version)");
@@ -290,26 +294,23 @@ final class ProfileWizard {
         }
     }
 
-    /** Add/edit dialog. Returns true if saved. */
-    boolean editProfileDialog(Config.Profile existing) {
-        boolean isNew = existing == null;
-
-        JTextField nameField = new JTextField(isNew ? "" : existing.name, 16);
+    /** Edits a profile. Returns true if saved. */
+    boolean editProfileDialog(Config.Profile p) {
+        JTextField nameField = new JTextField(p.name, 16);
         JComboBox<String> versionBox = new JComboBox<>();
         versionBox.setEditable(true);
-        String verDef = app.versionsUi.fillVersionBox(versionBox);
-        versionBox.setSelectedItem(isNew ? (app.onlineCache.isEmpty() ? "26.2" : verDef) : existing.version);
+        app.versionsUi.fillVersionBox(versionBox);
+        versionBox.setSelectedItem(p.version);
 
         JComboBox<String> loaderBox = new JComboBox<>(new String[]{"vanilla", "fabric"});
-        loaderBox.setSelectedItem(isNew ? "vanilla" : existing.loader);
+        loaderBox.setSelectedItem(p.loader);
 
         JComboBox<String> catBox = new JComboBox<>(new String[]{"Java", "Bedrock", "Custom", "Server", "Modpack"});
-        catBox.setSelectedItem(isNew ? "Java"
-                : (existing.category == null || existing.category.isBlank() || "Vanilla".equals(existing.category)
-                   ? "Java" : existing.category));
-        JCheckBox pinBox = new JCheckBox("Pin to top (Pinned tab)", !isNew && existing.pinned);
+        catBox.setSelectedItem(p.category == null || p.category.isBlank() || "Vanilla".equals(p.category)
+                ? "Java" : p.category);
+        JCheckBox pinBox = new JCheckBox("Pin to top (Pinned tab)", p.pinned);
 
-        JSlider ram = LauncherGui.ramSlider((isNew ? app.config.defaultRamMb : existing.ramMb) / 1024);
+        JSlider ram = LauncherGui.ramSlider(p.ramMb / 1024);
         ram.setMajorTickSpacing(1);
         ram.setPaintTicks(true);
         ram.setSnapToTicks(true);
@@ -337,11 +338,11 @@ final class ProfileWizard {
         form = new JPanel(new GridLayout(0, 1, 0, 6));
         form.add(new JLabel("Card colour"));
         JComboBox<String> colorBox = new JComboBox<>(ProfilesTab.COLORS.keySet().toArray(String[]::new));
-        colorBox.setSelectedItem(ProfilesTab.colorName(isNew ? "" : existing.color));
+        colorBox.setSelectedItem(ProfilesTab.colorName(p.color));
         form.add(colorBox);
 
         form.add(new JLabel("Java (blank = the right one is picked for you)"));
-        JTextField javaField = new JTextField(isNew || existing.javaPath == null ? "" : existing.javaPath, 16);
+        JTextField javaField = new JTextField(p.javaPath == null ? "" : p.javaPath, 16);
         JPanel javaRow = new JPanel(new BorderLayout(8, 0));
         javaRow.add(javaField, BorderLayout.CENTER);
         JButton javaBrowse = app.smallButton("Browse");
@@ -353,12 +354,12 @@ final class ProfileWizard {
         form.add(javaRow);
 
         form.add(new JLabel("Extra Java options (blank = none)"));
-        JTextField argsField = new JTextField(isNew ? "" : existing.javaArgs, 16);
+        JTextField argsField = new JTextField(p.javaArgs, 16);
         form.add(argsField);
 
         // Custom banner image for the profile card
         form.add(new JLabel("Banner picture or GIF (optional)"));
-        JTextField bannerField = new JTextField(isNew || existing.bannerPath == null ? "" : existing.bannerPath, 16);
+        JTextField bannerField = new JTextField(p.bannerPath == null ? "" : p.bannerPath, 16);
         JPanel bannerRow = new JPanel(new BorderLayout(8, 0));
         bannerRow.add(bannerField, BorderLayout.CENTER);
         JButton bannerBrowse = app.smallButton("Browse");
@@ -375,14 +376,14 @@ final class ProfileWizard {
         right.setPreferredSize(new Dimension(Math.max(340, form.getPreferredSize().width), left.getPreferredSize().height));
         columns.add(left); columns.add(right);
         int res = JOptionPane.showConfirmDialog(app.frame, columns,
-                isNew ? "New profile" : "Edit profile", JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
+                "Edit profile", JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
         if (res != JOptionPane.OK_OPTION) return false;
 
         String name = nameField.getText().trim();
         if (name.isEmpty()) { app.info("Please enter a name."); return false; }
         // name collision check (allow keeping same name when editing)
-        for (Config.Profile p : app.config.profiles) {
-            if (p != existing && p.name.equalsIgnoreCase(name)) { app.info("A profile called \"" + name + "\" already exists."); return false; }
+        for (Config.Profile o : app.config.profiles) {
+            if (o != p && o.name.equalsIgnoreCase(name)) { app.info("A profile called \"" + name + "\" already exists."); return false; }
         }
 
         String version = String.valueOf(versionBox.getSelectedItem()).trim();
@@ -393,36 +394,22 @@ final class ProfileWizard {
         String javaPath = javaField.getText().trim();
         String bannerPath = bannerField.getText().trim();
         app.profilesTab.forgetBanner(bannerPath);   // force a fresh load if the image changed
-        if (isNew) {
-            Config.Profile p = new Config.Profile(name, version, loader, ramMb);
-            p.javaPath = javaPath;
-            p.javaArgs = argsField.getText().trim();
-            p.color = ProfilesTab.COLORS.get(String.valueOf(colorBox.getSelectedItem()));
-            p.bannerPath = bannerPath;
-            p.category = String.valueOf(catBox.getSelectedItem());
-            p.pinned = pinBox.isSelected();
-            p.gameDir = app.config.freeGameDir(name, false);
-            app.config.profiles.add(p);
-            app.wardrobeTab.copyCosmeticsTo(p);
-            app.config.selectedProfile = name;
-        } else {
-            if (!name.equals(existing.name) && app.profilesRunning.contains(existing.name)) {
-                app.info("Close Minecraft (" + existing.name + ") before renaming it.");
-                return false;
-            }
-            if (existing.name.equals(app.config.selectedProfile)) app.config.selectedProfile = name;
-            existing.name = name;
-            existing.version = version;
-            existing.loader = loader;
-            existing.ramMb = ramMb;
-            existing.javaPath = javaPath;
-            existing.javaArgs = argsField.getText().trim();
-            existing.color = ProfilesTab.COLORS.get(String.valueOf(colorBox.getSelectedItem()));
-            existing.bannerPath = bannerPath;
-            existing.category = String.valueOf(catBox.getSelectedItem());
-            existing.pinned = pinBox.isSelected();
-            if (existing.gameDir == null || existing.gameDir.isBlank()) existing.gameDir = app.config.freeGameDir(name, false);
+        if (!name.equals(p.name) && app.profilesRunning.contains(p.name)) {
+            app.info("Close Minecraft (" + p.name + ") before renaming it.");
+            return false;
         }
+        if (p.name.equals(app.config.selectedProfile)) app.config.selectedProfile = name;
+        p.name = name;
+        p.version = version;
+        p.loader = loader;
+        p.ramMb = ramMb;
+        p.javaPath = javaPath;
+        p.javaArgs = argsField.getText().trim();
+        p.color = ProfilesTab.COLORS.get(String.valueOf(colorBox.getSelectedItem()));
+        p.bannerPath = bannerPath;
+        p.category = String.valueOf(catBox.getSelectedItem());
+        p.pinned = pinBox.isSelected();
+        if (p.gameDir == null || p.gameDir.isBlank()) p.gameDir = app.config.freeGameDir(name, false);
         app.config.save();
         return true;
     }

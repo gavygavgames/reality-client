@@ -6,6 +6,7 @@ import java.awt.*;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 
@@ -17,7 +18,7 @@ final class ModGroups {
     ModGroups(LauncherGui app) { this.app = app; }
 
     /** What the two built-in groups start with; only the ones a profile has matter. */
-    static void addDefaults(java.util.Map<String, Set<String>> groups) {
+    static void addDefaults(Map<String, Set<String>> groups) {
         groups.put("PvP", new TreeSet<>(List.of("pvpmod", "multibind", "stackdrop", "clearvision", "appleskin")));
         groups.put("Building", new TreeSet<>(List.of("litematica", "minihud", "tweakeroo", "itemscroller", "buildpaste", "worldedit", "gavyorbitals")));
     }

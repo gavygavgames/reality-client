@@ -4,21 +4,32 @@ import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
+import java.io.IOException;
 import java.io.InputStream;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
+import java.util.zip.ZipInputStream;
 
 /**
  * Keeps a Fabric profile's {@code mods/} folder runnable: makes sure Fabric API is
@@ -143,19 +154,6 @@ public final class Mods {
         return (m != null && m.has("version")) ? m.get("version").getAsString() : "";
     }
 
-    /** The mod's author(s) joined with commas, or "". */
-    public static String modAuthor(Path jar) {
-        JsonObject m = readModJson(jar);
-        if (m == null || !m.has("authors") || !m.get("authors").isJsonArray()) return "";
-        List<String> names = new ArrayList<>();
-        for (JsonElement e : m.getAsJsonArray("authors")) {
-            if (e.isJsonPrimitive()) names.add(e.getAsString());
-            else if (e.isJsonObject() && e.getAsJsonObject().has("name"))
-                names.add(e.getAsJsonObject().get("name").getAsString());
-        }
-        return String.join(", ", names);
-    }
-
     /** "Modrinth" if the jar's metadata links to modrinth.com, else "Custom". */
     public static String modSource(Path jar) {
         JsonObject m = readModJson(jar);
@@ -190,7 +188,7 @@ public final class Mods {
      * All new versions are checked together first; the ones that wouldn't work with the rest of the
      * folder (new Sodium with an older Iris) stay on their old version.
      */
-    static java.util.Map<Path, UpdateResult> updateMods(List<Path> jars, Path modsDir, String mcVersion) throws Exception {
+    static Map<Path, UpdateResult> updateMods(List<Path> jars, Path modsDir, String mcVersion) throws Exception {
         List<Plan> folder = new ArrayList<>();
         try (Stream<Path> s = Files.list(modsDir)) {
             for (Path p : s.sorted().toList()) {
@@ -202,8 +200,8 @@ public final class Mods {
             }
         }
         try {
-            Set<Path> targets = java.util.concurrent.ConcurrentHashMap.newKeySet();
-            Launcher.together(6, folder.stream().filter(p -> jars.contains(p.jar)).map(p -> (java.util.concurrent.Callable<?>) () -> {
+            Set<Path> targets = ConcurrentHashMap.newKeySet();
+            Launcher.together(6, folder.stream().filter(p -> jars.contains(p.jar)).map(p -> (Callable<?>) () -> {
                 try { findUpdate(p, modsDir, mcVersion, targets); }
                 catch (InterruptedException stopped) { throw stopped; }
                 catch (Exception ex) { p.next = null; p.result = new UpdateResult(UpdateState.FAILED, ex.getMessage()); }
@@ -216,7 +214,7 @@ public final class Mods {
         } finally {
             for (Plan p : folder) if (p.fresh != null) Files.deleteIfExists(p.fresh);
         }
-        java.util.Map<Path, UpdateResult> out = new java.util.LinkedHashMap<>();
+        Map<Path, UpdateResult> out = new LinkedHashMap<>();
         for (Plan p : folder) if (p.result != null) out.put(p.jar, p.result);
         return out;
     }
@@ -226,7 +224,7 @@ public final class Mods {
 
     /** Which of these jars have a newer version, asked in one go. Nothing is downloaded. */
     static List<Available> findUpdates(List<Path> jars, String mcVersion) throws Exception {
-        java.util.Map<Path, String> hashes = new java.util.LinkedHashMap<>();
+        Map<Path, String> hashes = new LinkedHashMap<>();
         for (Path p : jars) hashes.put(p, Launcher.sha1(p));
         JsonObject ask = new JsonObject();
         ask.add("hashes", GSON.toJsonTree(new HashSet<>(hashes.values())));
@@ -291,7 +289,7 @@ public final class Mods {
 
         p.fresh = Files.createTempFile(modsDir, "update", ".part");
         Files.write(p.fresh, Launcher.getBytes(file.get("url").getAsString()));
-        if (!Launcher.sha1(p.fresh).equals(newHash)) throw new java.io.IOException("the download was damaged, try again");
+        if (!Launcher.sha1(p.fresh).equals(newHash)) throw new IOException("the download was damaged, try again");
         p.next = readModJson(p.fresh);
         if (p.next == null || !p.next.has("id") || !p.next.has("version")) { p.drop("the new file isn't a Fabric mod"); return; }
         JsonElement mc = rules(p.next, "depends").get("minecraft");
@@ -306,7 +304,7 @@ public final class Mods {
     }
 
     private static boolean dropOneClash(List<Plan> on, String mcVersion) {
-        java.util.Map<String, List<Plan>> byId = new java.util.HashMap<>();
+        Map<String, List<Plan>> byId = new HashMap<>();
         for (Plan p : on) for (String id : idsOf(p.current())) byId.computeIfAbsent(id, k -> new ArrayList<>()).add(p);
 
         for (Plan p : on) {
@@ -346,27 +344,27 @@ public final class Mods {
     }
 
     /** Puts the new jars in place. If any old jar is in use by a running game, nothing changes. */
-    private static void swapJars(List<Plan> updates) throws java.io.IOException {
+    private static void swapJars(List<Plan> updates) throws IOException {
         List<Plan> moved = new ArrayList<>();
         try {
             for (Plan p : updates) {
-                Files.move(p.jar, aside(p), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                Files.move(p.jar, aside(p), StandardCopyOption.REPLACE_EXISTING);
                 moved.add(p);
             }
             for (Plan p : updates) Files.move(p.fresh, p.dest);
-        } catch (java.io.IOException e) {
+        } catch (IOException e) {
             for (Plan p : moved) {
                 if (!Files.exists(p.fresh)) Files.deleteIfExists(p.dest);
                 Files.move(aside(p), p.jar);
             }
-            throw new java.io.IOException("a mod file is in use. Close Minecraft and try again");
+            throw new IOException("a mod file is in use. Close Minecraft and try again");
         }
     }
 
     private static Path lastUpdate(Path modsDir) { return modsDir.resolveSibling(".last-mod-update"); }
 
     /** Keeps the replaced jars of the newest update next to the mods folder, with a list of what replaced what. */
-    private static void keepForUndo(List<Plan> updates, Path modsDir) throws java.io.IOException {
+    private static void keepForUndo(List<Plan> updates, Path modsDir) throws IOException {
         if (updates.isEmpty()) return;
         Path keep = lastUpdate(modsDir);
         LauncherGui.deleteRecursively(keep);
@@ -385,7 +383,7 @@ public final class Mods {
     }
 
     /** Puts the jars from before the last update back. Mods that were removed since then stay removed. */
-    static int undoLastUpdate(Path modsDir) throws java.io.IOException {
+    static int undoLastUpdate(Path modsDir) throws IOException {
         Path keep = lastUpdate(modsDir);
         int n = 0;
         List<String> left = new ArrayList<>(Files.readAllLines(keep.resolve("list.txt")));
@@ -396,7 +394,7 @@ public final class Mods {
             Path current = disabledSince ? off : now;
             if (Files.exists(old) && Files.exists(current)) {
                 try { Files.delete(current); }
-                catch (java.io.IOException inUse) { throw new java.io.IOException("a mod file is in use. Close Minecraft and try again"); }
+                catch (IOException inUse) { throw new IOException("a mod file is in use. Close Minecraft and try again"); }
                 Files.move(old, modsDir.resolve(disabledSince ? names[0] + ".disabled" : names[0]));
                 n++;
             }
@@ -428,7 +426,7 @@ public final class Mods {
     private static Set<String> allNestedIds(Path modsDir) throws Exception {
         List<Path> jars;
         try (Stream<Path> s = Files.list(modsDir)) { jars = s.filter(p -> p.getFileName().toString().endsWith(".jar")).toList(); }
-        Set<String> ids = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        Set<String> ids = ConcurrentHashMap.newKeySet();
         jars.parallelStream().forEach(j -> nestedIds(j).forEach(id -> ids.add(id.toLowerCase())));
         return ids;
     }
@@ -438,7 +436,7 @@ public final class Mods {
         Set<String> ids = new HashSet<>();
         try (ZipFile zf = new ZipFile(jar.toFile())) {
             for (ZipEntry e : zf.stream().filter(x -> x.getName().endsWith(".jar")).toList()) {
-                try (var in = new java.util.zip.ZipInputStream(zf.getInputStream(e))) {
+                try (var in = new ZipInputStream(zf.getInputStream(e))) {
                     for (ZipEntry n; (n = in.getNextEntry()) != null; ) {
                         if (!n.getName().equals("fabric.mod.json")) continue;
                         ids.addAll(idsOf(GSON.fromJson(new String(in.readAllBytes(), StandardCharsets.UTF_8), JsonObject.class)));
@@ -461,7 +459,7 @@ public final class Mods {
     }
 
     /** The mod's own icon image (from its fabric.mod.json "icon"), or null. */
-    public static java.awt.image.BufferedImage iconImage(Path jar) {
+    public static BufferedImage iconImage(Path jar) {
         JsonObject mod = readModJson(jar);
         if (mod == null || !mod.has("icon") || mod.get("icon").isJsonNull()) return null;
         try (ZipFile zf = new ZipFile(jar.toFile())) {
@@ -474,7 +472,7 @@ public final class Mods {
             ZipEntry ie = zf.getEntry(iconPath);
             if (ie == null) return null;
             try (InputStream in = zf.getInputStream(ie)) {
-                return javax.imageio.ImageIO.read(in);
+                return ImageIO.read(in);
             }
         } catch (Exception e) {
             return null;
@@ -483,8 +481,8 @@ public final class Mods {
 
     /** Cache of parsed fabric.mod.json keyed by jar path + last-modified, so the Content tab
      *  (which reads id/name/version/author/source per mod) opens each jar once, not ~5×. */
-    private static final java.util.Map<String, JsonObject> MOD_JSON_CACHE =
-            new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Map<String, JsonObject> MOD_JSON_CACHE =
+            new ConcurrentHashMap<>();
 
     private static JsonObject readModJson(Path jar) {
         try {
@@ -550,7 +548,7 @@ public final class Mods {
                 + (mcVersion == null ? "" : "game_versions=" + enc("[\"" + mcVersion + "\"]"));
         JsonArray versions = GSON.fromJson(Launcher.getString(url), JsonArray.class);
         JsonObject file = versions == null || versions.isEmpty() ? null : primaryFile(versions.get(0).getAsJsonObject());
-        if (file == null) throw new java.io.IOException("it has no version for " + (mcVersion != null ? "Minecraft " + mcVersion : "Fabric"));
+        if (file == null) throw new IOException("it has no version for " + (mcVersion != null ? "Minecraft " + mcVersion : "Fabric"));
         return file;
     }
 
@@ -609,7 +607,7 @@ public final class Mods {
         Set<String> present = new HashSet<>();
         List<String> needed = new ArrayList<>();
         scanInstalled(modsDir, present, needed);
-        List<String> missing = java.util.Arrays.stream(OPTIMIZATION).filter(s -> !present.contains(s) && !present.contains(s.replace("-", ""))).toList();
+        List<String> missing = Arrays.stream(OPTIMIZATION).filter(s -> !present.contains(s) && !present.contains(s.replace("-", ""))).toList();
         int added = installMods(missing, modsDir, mcVersion);
         ensureDependencies(modsDir, mcVersion);
         return added;
@@ -617,8 +615,8 @@ public final class Mods {
 
     /** Downloads several Modrinth mods at a time. Returns how many worked; the others are named in the log. */
     static int installMods(List<String> slugs, Path modsDir, String mcVersion) throws Exception {
-        var added = new java.util.concurrent.atomic.AtomicInteger();
-        Launcher.together(6, slugs.stream().map(slug -> (java.util.concurrent.Callable<?>) () -> {
+        var added = new AtomicInteger();
+        Launcher.together(6, slugs.stream().map(slug -> (Callable<?>) () -> {
             try { System.out.println("  + " + installMod(slug, modsDir, mcVersion)); added.incrementAndGet(); }
             catch (InterruptedException stopped) { throw stopped; }
             catch (Exception ex) { System.out.println("  (skipped " + slug + ": " + ex.getMessage() + ")"); }

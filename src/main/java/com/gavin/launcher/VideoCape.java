@@ -1,6 +1,7 @@
 package com.gavin.launcher;
 
 import javax.imageio.ImageIO;
+import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
@@ -8,6 +9,7 @@ import java.io.InputStream;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.util.ArrayList;
@@ -60,8 +62,8 @@ final class VideoCape {
             try (ZipInputStream in = new ZipInputStream(Files.newInputStream(zip))) {
                 for (ZipEntry e; (e = in.getNextEntry()) != null; ) {
                     if (!e.getName().endsWith("/bin/ffmpeg.exe")) continue;
-                    Files.copy(in, fresh, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                    Files.move(fresh, CONVERTER, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    Files.copy(in, fresh, StandardCopyOption.REPLACE_EXISTING);
+                    Files.move(fresh, CONVERTER, StandardCopyOption.REPLACE_EXISTING);
                     return;
                 }
             }
@@ -98,7 +100,7 @@ final class VideoCape {
     private static BufferedImage cape(BufferedImage picture) {
         BufferedImage cape = new BufferedImage(64 * SCALE, 32 * SCALE, BufferedImage.TYPE_INT_RGB), one = Gif.scaled(picture, 1, 1);
         Graphics2D g = cape.createGraphics();
-        g.setColor(new java.awt.Color(one.getRGB(0, 0)).darker());
+        g.setColor(new Color(one.getRGB(0, 0)).darker());
         g.fillRect(0, 0, 22 * SCALE, 17 * SCALE);
         g.drawImage(picture, SCALE, SCALE, null);
         g.dispose();

@@ -1,12 +1,17 @@
 package com.gavin.launcher;
 
+import javax.imageio.ImageIO;
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
 import java.awt.*;
+import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.stream.Stream;
 
 import static com.gavin.launcher.Theme.*;
@@ -27,11 +32,8 @@ final class WorldsTab {
 
         JPanel controls = clear(new BorderLayout(10, 0));
         controls.setBorder(new EmptyBorder(10, 0, 4, 0));
-        JPanel wleft = clear(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        wleft.add(app.muted("Profile"));
         app.worldProfileBox = app.makeProfileBox(this::refreshWorlds);
-        wleft.add(app.worldProfileBox);
-        controls.add(wleft, BorderLayout.WEST);
+        controls.add(app.profilePicker(app.worldProfileBox), BorderLayout.WEST);
         JPanel toolbar = clear(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         JButton open = app.smallButton("Open folder");
         JButton refreshB = app.smallButton("Refresh");
@@ -55,7 +57,7 @@ final class WorldsTab {
     }
 
     /** Looks into a few worlds at a time, so a profile with many doesn't keep the whole disk busy. */
-    private static final java.util.concurrent.ExecutorService SLOW = java.util.concurrent.Executors.newFixedThreadPool(4,
+    private static final ExecutorService SLOW = Executors.newFixedThreadPool(4,
             Thread.ofPlatform().daemon().name("world-info").factory());
     private volatile int listNo;
 
@@ -115,22 +117,17 @@ final class WorldsTab {
         if (!all.isEmpty()) options.add("Put back");
         if (onlyWorld != null) options.add("Back up now");
         options.add("Close");
-        JOptionPane pane = new JOptionPane(form, JOptionPane.PLAIN_MESSAGE, JOptionPane.DEFAULT_OPTION, null, options.toArray(), "Close");
-        app.showTop(pane, onlyWorld == null ? "World backups" : "Backups of " + onlyWorld);
-        boolean putBack = "Put back".equals(pane.getValue()), now = "Back up now".equals(pane.getValue());
+        Object answer = app.ask(form, JOptionPane.PLAIN_MESSAGE, onlyWorld == null ? "World backups" : "Backups of " + onlyWorld, options.toArray(), "Close");
+        boolean putBack = "Put back".equals(answer), now = "Back up now".equals(answer);
         if (!putBack && !now) return;
         if (app.profilesRunning.contains(p.name)) { app.info("Close Minecraft (" + p.name + ") first."); return; }
         if (putBack && list.getSelectedIndex() < 0) { app.info("Pick a backup first."); return; }
         Backup pick = putBack ? all.get(list.getSelectedIndex()) : null;
-        new Thread(() -> {
-            String msg;
-            try {
-                if (putBack) { WorldBackups.restore(dir, pick.world, pick.zip); msg = "\"" + pick.world + "\" is back to " + backupTime(pick.zip) + "."; }
-                else { WorldBackups.backup(dir, dir.resolve("saves").resolve(onlyWorld)); msg = "Backed up \"" + onlyWorld + "\"."; }
-            } catch (Exception ex) { msg = "That didn't work: " + ex.getMessage() + "."; }
-            String done = msg;
-            SwingUtilities.invokeLater(() -> { refreshWorlds(); app.info(done); });
-        }, "world-backup").start();
+        work("world-backup", () -> {
+            if (putBack) { WorldBackups.restore(dir, pick.world, pick.zip); return "\"" + pick.world + "\" is back to " + backupTime(pick.zip) + "."; }
+            WorldBackups.backup(dir, dir.resolve("saves").resolve(onlyWorld));
+            return "Backed up \"" + onlyWorld + "\".";
+        });
     }
 
     private void toProfile(Path world, boolean move) {
@@ -161,9 +158,8 @@ final class WorldsTab {
         form.add(new JLabel(question));
         form.add(box);
         Object[] options = {"Next", "Cancel"};
-        JOptionPane pane = new JOptionPane(form, JOptionPane.PLAIN_MESSAGE, JOptionPane.DEFAULT_OPTION, null, options, options[0]);
-        app.showTop(pane, "World");
-        return options[0].equals(pane.getValue()) ? box.getSelectedIndex() : -1;
+        Object answer = app.ask(form, JOptionPane.PLAIN_MESSAGE, "World", options, options[0]);
+        return options[0].equals(answer) ? box.getSelectedIndex() : -1;
     }
 
     private void toServer(Path world) {
@@ -181,21 +177,11 @@ final class WorldsTab {
         });
     }
 
-    interface Work { String run() throws Exception; }
-
-    /** Runs something slow in the background and says how it went. */
-    void work(String name, Work w) {
-        new Thread(() -> {
-            String msg;
-            try { msg = w.run(); } catch (Exception ex) { msg = "That didn't work: " + ex.getMessage() + "."; }
-            String done = msg;
-            SwingUtilities.invokeLater(() -> { refreshWorlds(); app.info(done); });
-        }, name).start();
-    }
+    void work(String name, LauncherGui.Work w) { app.work(name, w, this::refreshWorlds); }
 
     /** When the world in this backup was last played. */
     static String backupTime(Path zip) {
-        return new java.text.SimpleDateFormat("MMM d, h:mm a").format(new java.util.Date(LauncherGui.modMs(zip)));
+        return new SimpleDateFormat("MMM d, h:mm a").format(new java.util.Date(LauncherGui.modMs(zip)));
     }
 
     JComponent worldRow(Path world) {
@@ -203,7 +189,7 @@ final class WorldsTab {
         Path levelDat = world.resolve("level.dat");
         Path forTime = Files.exists(levelDat) ? levelDat : world;
 
-        JPanel cardP = app.roundCard(false);
+        JPanel cardP = app.roundCard(null);
         cardP.setLayout(new BorderLayout(14, 0));
         cardP.setBorder(new EmptyBorder(10, 14, 10, 14));
         cardP.setMaximumSize(new Dimension(Integer.MAX_VALUE, 70));
@@ -222,7 +208,7 @@ final class WorldsTab {
         SLOW.execute(() -> {
             if (list != listNo) return;     // not on the screen any more
             try {
-                java.awt.image.BufferedImage icon = javax.imageio.ImageIO.read(world.resolve("icon.png").toFile());
+                BufferedImage icon = ImageIO.read(world.resolve("icon.png").toFile());
                 if (icon != null) { ImageIcon small = new ImageIcon(Gif.scaled(icon, 44, 44)); SwingUtilities.invokeLater(() -> tile.setIcon(small)); }
             } catch (Exception noPicture) { }
             WorldInfo info = WorldInfo.of(world);

@@ -5,9 +5,7 @@ import java.awt.*;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Set;
 
 import static com.gavin.launcher.Theme.*;
 
@@ -58,9 +56,9 @@ final class Versions {
      */
     String fillVersionBox(JComboBox<String> box) {
         box.removeAllItems();
-        java.util.List<String> installed = Launcher.installedVersions().stream()
+        List<String> installed = Launcher.installedVersions().stream()
                 .sorted(Versions::versionCompare).toList();
-        java.util.List<String> releases = new ArrayList<>(), snaps = new ArrayList<>();
+        List<String> releases = new ArrayList<>(), snaps = new ArrayList<>();
         synchronized (app.onlineCache) {
             for (String v : app.onlineCache) {
                 if (installed.contains(v)) continue;

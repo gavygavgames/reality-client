@@ -3,12 +3,16 @@ package com.gavin.launcher;
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
 import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.stream.Stream;
+import java.util.zip.GZIPInputStream;
 
 import static com.gavin.launcher.Theme.*;
 
@@ -28,11 +32,8 @@ final class LogsTab {
 
         JPanel controls = clear(new BorderLayout(10, 0));
         controls.setBorder(new EmptyBorder(10, 0, 4, 0));
-        JPanel lleft = clear(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        lleft.add(app.muted("Profile"));
         app.logProfileBox = app.makeProfileBox(this::refreshLogs);
-        lleft.add(app.logProfileBox);
-        controls.add(lleft, BorderLayout.WEST);
+        controls.add(app.profilePicker(app.logProfileBox), BorderLayout.WEST);
         JPanel toolbar = clear(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         JButton open = app.smallButton("Open folder");
         JButton refreshB = app.smallButton("Refresh");
@@ -55,10 +56,7 @@ final class LogsTab {
 
         logView = new JTextArea();
         logView.setEditable(false);
-        logView.setBackground(PANEL);
-        logView.setForeground(TEXT);
-        logView.setFont(font(Font.MONOSPACED, Font.PLAIN, 12));
-        logView.setBorder(new EmptyBorder(8, 10, 8, 10));
+        app.serversTab.style(logView);
         logViewScroll = new JScrollPane(logView);
         logViewScroll.setBorder(BorderFactory.createLineBorder(LINE));
         logViewScroll.getViewport().setBackground(PANEL);
@@ -90,7 +88,7 @@ final class LogsTab {
         }
         // latest.log pinned to the top, then newest-modified first
         LauncherGui.newestFirst(files);
-        files.sort(java.util.Comparator.comparing(f -> !f.getFileName().toString().equalsIgnoreCase("latest.log")));
+        files.sort(Comparator.comparing(f -> !f.getFileName().toString().equalsIgnoreCase("latest.log")));
         if (files.isEmpty()) {
             JLabel e = app.muted("No logs");
             e.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -120,10 +118,10 @@ final class LogsTab {
         txt.add(name); txt.add(size);
         card.add(txt, BorderLayout.CENTER);
 
-        card.addMouseListener(new java.awt.event.MouseAdapter() {
-            public void mouseClicked(java.awt.event.MouseEvent e) { loadLog(f); }
-            public void mouseEntered(java.awt.event.MouseEvent e) { card.setBackground(SELHOVER); }
-            public void mouseExited(java.awt.event.MouseEvent e) { card.setBackground(SEL); }
+        card.addMouseListener(new MouseAdapter() {
+            public void mouseClicked(MouseEvent e) { loadLog(f); }
+            public void mouseEntered(MouseEvent e) { card.setBackground(SELHOVER); }
+            public void mouseExited(MouseEvent e) { card.setBackground(SEL); }
         });
 
         JPanel wrap = clear(new BorderLayout());
@@ -143,8 +141,8 @@ final class LogsTab {
             try {
                 byte[] raw;
                 if (f.getFileName().toString().toLowerCase().endsWith(".gz")) {
-                    try (java.util.zip.GZIPInputStream in =
-                                 new java.util.zip.GZIPInputStream(Files.newInputStream(f))) {
+                    try (GZIPInputStream in =
+                                 new GZIPInputStream(Files.newInputStream(f))) {
                         raw = in.readAllBytes();
                     }
                 } else {

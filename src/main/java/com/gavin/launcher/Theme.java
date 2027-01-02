@@ -2,8 +2,13 @@ package com.gavin.launcher;
 
 import javax.swing.*;
 import java.awt.*;
+import java.awt.image.BufferedImage;
 import java.io.File;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 import static com.gavin.launcher.Theme.*;
 
@@ -16,7 +21,7 @@ final class Theme {
     static boolean light;
 
     /** BG, PANEL, FIELD, TEXT, MUTED, ACCENT, ACCENT2, LINE, SIDEBAR, SEL, SELHOVER, HERO1, HERO2 */
-    private static final java.util.Map<String, int[]> THEMES = new java.util.LinkedHashMap<>();
+    private static final Map<String, int[]> THEMES = new LinkedHashMap<>();
     static {
         THEMES.put("Reality red", new int[]{0x1A1C22, 0x272B36, 0x333948, 0xF2F3F6, 0xA6ADBA, 0xF43F5E, 0x8B5CF6, 0x3C4150, 0x15161B, 0x32374A, 0x282C38, 0x9A1F3F, 0x3D1E7A});
         THEMES.put("Nether",      new int[]{0x1E1413, 0x33201D, 0x452C27, 0xFBEFE9, 0xC4A79D, 0xF97316, 0xDC2626, 0x573A33, 0x170E0D, 0x4A2C26, 0x3A2420, 0xB4380F, 0x6B1414});
@@ -26,7 +31,7 @@ final class Theme {
         applyColors("", "");
     }
 
-    static java.util.Set<String> themeNames() { return THEMES.keySet(); }
+    static Set<String> themeNames() { return THEMES.keySet(); }
 
     /** Sets every colour. An unknown theme means Reality red; accentHex replaces the theme's accent if it's set. */
     static void applyColors(String theme, String accentHex) {
@@ -46,7 +51,7 @@ final class Theme {
     static final Color STOP_RED = new Color(0xC0392B);  // Stop button
 
     /** Cached Font lookup — identical fonts are reused instead of re-allocated on every row/paint. */
-    static final java.util.Map<String, Font> FONT_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
+    static final Map<String, Font> FONT_CACHE = new ConcurrentHashMap<>();
     static Font font(String family, int style, int size) {
         return FONT_CACHE.computeIfAbsent(family + "|" + style + "|" + size,
                 k -> new Font(family, style, size));
@@ -58,7 +63,7 @@ final class Theme {
 
     /** The fonts on this PC. Listing them is slow, so it's done once, and already while the launcher starts. */
     private static final class Installed {
-        static final Set<String> FONTS = Set.copyOf(java.util.Arrays.asList(GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames()));
+        static final Set<String> FONTS = Set.copyOf(Arrays.asList(GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames()));
     }
 
     /** Gets the slow part of the fonts ready. Can run on any thread. */
@@ -75,7 +80,7 @@ final class Theme {
             File dir = new File("reality-content/fonts");
             File[] ttf = dir.listFiles((d, n) -> n.toLowerCase().endsWith(".ttf") || n.toLowerCase().endsWith(".otf"));
             if (ttf != null && ttf.length > 0) {
-                java.awt.GraphicsEnvironment ge = java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment();
+                GraphicsEnvironment ge = GraphicsEnvironment.getLocalGraphicsEnvironment();
                 Font f = Font.createFont(Font.TRUETYPE_FONT, ttf[0]);
                 ge.registerFont(f);
                 return f.getFamily();
@@ -101,7 +106,7 @@ final class Theme {
     }
 
     /** Named accent presets offered in Settings. */
-    static final java.util.LinkedHashMap<String, Integer> ACCENTS = new java.util.LinkedHashMap<>() {{
+    static final LinkedHashMap<String, Integer> ACCENTS = new LinkedHashMap<>() {{
         put("Reality Red", 0xEF4444);
         put("Blue",        0x3B82F6);
         put("Green",       0x22C55E);
@@ -118,6 +123,19 @@ final class Theme {
         Graphics2D g2 = (Graphics2D) g.create();
         g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         return g2;
+    }
+
+    static void outline(Graphics2D g2, JComponent c, Color color, float width, int round) {
+        g2.setStroke(new BasicStroke(width));
+        g2.setColor(color);
+        g2.drawRoundRect(1, 1, c.getWidth() - 3, c.getHeight() - 3, round, round);
+    }
+
+    /** Draws a picture so it fills the whole area; what sticks out is cut off. */
+    static void cover(Graphics2D g2, BufferedImage img, JComponent area) {
+        double k = Math.max(area.getWidth() / (double) img.getWidth(), area.getHeight() / (double) img.getHeight());
+        int w = (int) (img.getWidth() * k), h = (int) (img.getHeight() * k);
+        g2.drawImage(img, (area.getWidth() - w) / 2, (area.getHeight() - h) / 2, w, h, null);
     }
 
     /** Text that lines up on the left. */

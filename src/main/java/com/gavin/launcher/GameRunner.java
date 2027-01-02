@@ -3,10 +3,19 @@ package com.gavin.launcher;
 import com.google.gson.JsonObject;
 import javax.swing.*;
 import java.awt.*;
+import java.io.IOException;
+import java.net.ConnectException;
+import java.net.UnknownHostException;
+import java.net.http.HttpTimeoutException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Stream;
 
 import static com.gavin.launcher.Theme.*;
@@ -16,7 +25,7 @@ final class GameRunner {
     final LauncherGui app;
     GameRunner(LauncherGui app) {
         this.app = app;
-        new javax.swing.Timer(MINUTE, e -> countPlaytime()).start();
+        new Timer(MINUTE, e -> countPlaytime()).start();
     }
 
     private static final int MINUTE = 60_000;
@@ -61,7 +70,7 @@ final class GameRunner {
 
         // pick an account not already in-game
         Config.Account account;
-        java.util.List<Config.Account> free = new ArrayList<>();
+        List<Config.Account> free = new ArrayList<>();
         for (Config.Account a : app.config.accounts) if (!app.accountsInUse.contains(a.name)) free.add(a);
         if (app.accountsInUse.isEmpty()) {
             if (app.config.askAccountOnPlay && app.config.accounts.size() > 1) {
@@ -123,7 +132,7 @@ final class GameRunner {
                 } catch (InterruptedException stopped) {
                     throw stopped;
                 } catch (Exception authEx) {
-                    session = authEx instanceof java.io.IOException && !Launcher.hasInternet()
+                    session = authEx instanceof IOException && !Launcher.hasInternet()
                             ? Auth.offlineSession(acct) : null;
                     if (session == null) {
                         System.out.println("!! sign-in failed: " + authEx.getMessage());
@@ -208,15 +217,11 @@ final class GameRunner {
         app.progress.setVisible(busy);
         app.progress.setIndeterminate(busy);
         app.progress.setStringPainted(busy);
-        if (app.runningLabel != null) {
-            int n = app.profilesRunning.size();
-            app.runningLabel.setText(n == 0 ? "No running instances"
-                    : n + (n == 1 ? " running instance" : " running instances"));
-        }
+        app.showRunning();
     }
 
     /** Profiles the player pressed Stop on, so their exit isn't reported as a problem. */
-    private final java.util.Set<String> stopping = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final Set<String> stopping = ConcurrentHashMap.newKeySet();
 
     void stopProfile(Config.Profile p) {
         Thread t = app.launchThreads.get(p.name);
@@ -254,8 +259,8 @@ final class GameRunner {
 
     static String reason(Exception e) {
         String m = e.getMessage();
-        if (e instanceof java.net.ConnectException || e instanceof java.net.UnknownHostException
-                || e instanceof java.net.http.HttpTimeoutException) return "Couldn't reach the download servers. Check your internet.";
+        if (e instanceof ConnectException || e instanceof UnknownHostException
+                || e instanceof HttpTimeoutException) return "Couldn't reach the download servers. Check your internet.";
         return m == null || m.isBlank() ? e.getClass().getSimpleName() : m.length() > 300 ? m.substring(0, 300) + "…" : m;
     }
 
@@ -281,24 +286,23 @@ final class GameRunner {
         return go[0];
     }
 
-    private final java.util.Map<String, String> doublesAsked = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String, String> doublesAsked = new ConcurrentHashMap<>();
 
     private boolean askWrongVersion(Config.Profile p, List<Path> wrong) {
         Object[] options = {"Turn them off and play", "Play anyway", "Cancel"};
-        JOptionPane pane = new JOptionPane("These mods aren't made for Minecraft " + p.version + ":\n\n• "
+        Object answer = app.ask("These mods aren't made for Minecraft " + p.version + ":\n\n• "
                 + String.join("\n• ", wrong.stream().map(Mods::displayName).toList())
                 + "\n\nMinecraft probably won't start with them on.",
-                JOptionPane.WARNING_MESSAGE, JOptionPane.DEFAULT_OPTION, null, options, options[0]);
-        app.showTop(pane, "Mods for another version");
-        if (options[1].equals(pane.getValue())) return true;
-        if (!options[0].equals(pane.getValue())) return false;
+                JOptionPane.WARNING_MESSAGE, "Mods for another version", options, options[0]);
+        if (options[1].equals(answer)) return true;
+        if (!options[0].equals(answer)) return false;
         for (Path j : wrong) if (!turnOff(j)) return false;
         return true;
     }
 
     private boolean turnOff(Path jar) {
         try {
-            Files.move(jar, jar.resolveSibling(jar.getFileName() + ".disabled"), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            Files.move(jar, jar.resolveSibling(jar.getFileName() + ".disabled"), StandardCopyOption.REPLACE_EXISTING);
             return true;
         } catch (Exception ex) {
             app.info("Couldn't turn off " + jar.getFileName() + ". Close Minecraft and try again.");
@@ -309,7 +313,7 @@ final class GameRunner {
     /** The game stopped with an error but no crash report: use what Fabric or the log says about it. */
     private void explainExit(Config.Profile p, Path gameDir, int code) {
         String log = "";
-        try { log = new String(Files.readAllBytes(gameDir.resolve("logs").resolve("latest.log")), java.nio.charset.StandardCharsets.UTF_8); }
+        try { log = new String(Files.readAllBytes(gameDir.resolve("logs").resolve("latest.log")), StandardCharsets.UTF_8); }
         catch (Exception ignored) { }
         String advice = CrashHelper.fabricAdvice(log);
         SwingUtilities.invokeLater(() -> {
@@ -358,10 +362,9 @@ final class GameRunner {
         form.add(sp, BorderLayout.CENTER);
         Object off = "Turn off " + mod, folder = "Open crash folder";
         Object[] opts = mod == null ? new Object[]{folder, "Close"} : new Object[]{off, folder, "Close"};
-        JOptionPane pane = new JOptionPane(form, JOptionPane.ERROR_MESSAGE, JOptionPane.DEFAULT_OPTION, null, opts, "Close");
-        app.showTop(pane, "Minecraft crashed");
-        if (folder.equals(pane.getValue())) app.openFolderPath(file.getParent());
-        else if (mod != null && off.equals(pane.getValue())) {
+        Object answer = app.ask(form, JOptionPane.ERROR_MESSAGE, "Minecraft crashed", opts, "Close");
+        if (folder.equals(answer)) app.openFolderPath(file.getParent());
+        else if (mod != null && off.equals(answer)) {
             List<String> needers = Mods.neededBy(suspect, suspect.getParent());
             if (!needers.isEmpty() && !app.confirm("These mods need \"" + mod + "\":\n\n• " + String.join("\n• ", needers)
                     + "\n\nTurn it off anyway?")) return;

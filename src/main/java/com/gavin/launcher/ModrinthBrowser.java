@@ -1,12 +1,15 @@
 package com.gavin.launcher;
 
-import javax.imageio.ImageIO;
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
 import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
+import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Stream;
 
@@ -74,7 +77,7 @@ final class ModrinthBrowser {
         JButton fromFile = app.smallButton("Install from file");
         fromFile.setToolTipText("Install a modpack file (.mrpack) from this computer");
         fromFile.addActionListener(e -> {
-            java.io.File f = app.pickFileNative("Pick a modpack (.mrpack)", "mrpack");
+            File f = app.pickFileNative("Pick a modpack (.mrpack)", "mrpack");
             if (f == null) return;
             d.dispose();
             Modpacks.installFromFile(app, f.toPath());
@@ -106,7 +109,7 @@ final class ModrinthBrowser {
 
         filters.add(filterHeader("Category"));
         ButtonGroup catGrp = new ButtonGroup();
-        List<String> cats = new java.util.ArrayList<>(List.of(type[0].categories));
+        List<String> cats = new ArrayList<>(List.of(type[0].categories));
         cats.add(0, "All");
         for (String c : cats) {
             JToggleButton b = filterChip(c, c.equals("All"));
@@ -129,7 +132,7 @@ final class ModrinthBrowser {
         }
         };
         root.add(filters, BorderLayout.WEST);
-        List<JButton> typeTabs = new java.util.ArrayList<>();
+        List<JButton> typeTabs = new ArrayList<>();
         Runnable pickType = () -> {
             for (int i = 0; i < typeTabs.size(); i++) ((RoundButton) typeTabs.get(i)).setBase(Type.values()[i] == type[0] ? ACCENT : FIELD);
             fromFile.setVisible(type[0] == Type.MODPACK);
@@ -236,8 +239,8 @@ final class ModrinthBrowser {
         txt.add(Box.createVerticalStrut(2)); txt.add(dl);
         card.add(txt, BorderLayout.CENTER);
 
-        java.awt.event.MouseAdapter open = new java.awt.event.MouseAdapter() {
-            @Override public void mouseClicked(java.awt.event.MouseEvent e) { ModPage.show(app, owner, r, installButton(r, p, type, owner)); }
+        MouseAdapter open = new MouseAdapter() {
+            @Override public void mouseClicked(MouseEvent e) { ModPage.show(app, owner, r, installButton(r, p, type, owner)); }
         };
         card.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         card.setToolTipText("Click to see its page");
@@ -315,7 +318,7 @@ final class ModrinthBrowser {
     /** Fetch a mod's icon off the EDT and drop it into the label; failures just keep the letter tile. */
     /** A neutral grey mod-icon placeholder (4-dot glyph), shown until the real icon loads. */
     ImageIcon placeholderIcon(int s) {
-        java.awt.image.BufferedImage img = new java.awt.image.BufferedImage(s, s, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+        BufferedImage img = new BufferedImage(s, s, BufferedImage.TYPE_INT_ARGB);
         Graphics2D g2 = img.createGraphics();
         g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         g2.setColor(FIELD);
@@ -337,13 +340,7 @@ final class ModrinthBrowser {
         if (cached != null) { label.setIcon(cached); return; }   // already fetched — no network
         new Thread(() -> {
             try {
-                java.net.HttpURLConnection con = (java.net.HttpURLConnection) new java.net.URI(url).toURL().openConnection();
-                con.setRequestProperty("User-Agent", "RealityClient/" + LauncherGui.VERSION);
-                con.setConnectTimeout(7000);
-                con.setReadTimeout(7000);
-                con.setInstanceFollowRedirects(true);
-                java.awt.image.BufferedImage img;
-                try (java.io.InputStream in = con.getInputStream()) { img = ImageIO.read(in); }
+                BufferedImage img = Launcher.getImage(url);
                 if (img != null) {
                     ImageIcon icon = new ImageIcon(img.getScaledInstance(size, size, Image.SCALE_SMOOTH));
                     app.contentTab.modIconCache.put(key, icon);

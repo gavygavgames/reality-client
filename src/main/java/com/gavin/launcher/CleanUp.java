@@ -2,6 +2,7 @@ package com.gavin.launcher;
 
 import javax.swing.*;
 import java.awt.*;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -49,7 +50,7 @@ final class CleanUp {
         try (Stream<Path> s = Files.list(dir)) {
             s.filter(f -> f.getFileName().toString().matches(name) && Files.isRegularFile(f, LinkOption.NOFOLLOW_LINKS)
                     && LauncherGui.modMs(f) < before).sorted().forEach(to::add);
-        } catch (java.io.IOException ignored) { }
+        } catch (IOException ignored) { }
     }
 
     private static void add(List<Pile> out, String name, List<Path> files) {
@@ -74,9 +75,8 @@ final class CleanUp {
             form.add(b);
         }
         Object[] options = {"Clean up", "Cancel"};
-        JOptionPane pane = new JOptionPane(form, JOptionPane.QUESTION_MESSAGE, JOptionPane.DEFAULT_OPTION, null, options, options[1]);
-        app.showTop(pane, "Clean up");
-        if (!options[0].equals(pane.getValue())) return;
+        Object answer = app.ask(form, JOptionPane.QUESTION_MESSAGE, "Clean up", options, options[1]);
+        if (!options[0].equals(answer)) return;
         List<Path> files = new ArrayList<>();
         for (int i = 0; i < boxes.size(); i++) if (boxes.get(i).isSelected()) files.addAll(piles.get(i).files);
         if (files.isEmpty()) return;

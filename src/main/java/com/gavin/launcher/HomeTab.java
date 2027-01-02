@@ -3,6 +3,7 @@ package com.gavin.launcher;
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
 import java.awt.*;
+import java.awt.geom.RoundRectangle2D;
 import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -30,12 +31,10 @@ final class HomeTab {
         JPanel root = new JPanel(new BorderLayout(0, 12)) {
             @Override protected void paintComponent(Graphics g) {
                 super.paintComponent(g);
-                java.awt.image.BufferedImage bg = app.profilesTab.stillImage(app.config.menuBackground);
+                BufferedImage bg = app.profilesTab.stillImage(app.config.menuBackground);
                 if (bg != null) {
                     Graphics2D g2 = (Graphics2D) g.create();
-                    double scl = Math.max(getWidth() / (double) bg.getWidth(), getHeight() / (double) bg.getHeight());
-                    int bw = (int) (bg.getWidth() * scl), bh = (int) (bg.getHeight() * scl);
-                    g2.drawImage(bg, (getWidth() - bw) / 2, (getHeight() - bh) / 2, bw, bh, null);
+                    cover(g2, bg, this);
                     g2.setColor(new Color(BG.getRed(), BG.getGreen(), BG.getBlue(), 175));   // dark scrim so cards/text stay readable
                     g2.fillRect(0, 0, getWidth(), getHeight());
                     g2.dispose();
@@ -163,11 +162,6 @@ final class HomeTab {
 
         app.log = new JTextArea();
         app.log.setEditable(false);
-        app.log.setBackground(PANEL);
-        app.log.setForeground(TEXT);
-        app.log.setCaretColor(TEXT);
-        app.log.setFont(font(Font.MONOSPACED, Font.PLAIN, 12));
-        app.log.setBorder(new EmptyBorder(8, 10, 8, 10));
         app.log.setText("Welcome to Reality Client.\n");
         // Log panel removed from Home (the Logs tab covers logs). The JTextArea stays in memory
         // so progress messages written via log.append / redirected stdout still have a sink.
@@ -177,18 +171,9 @@ final class HomeTab {
 
     /** A rounded info card for the Home side column, with an accent title; add body after. */
     JPanel homeInfoCard(String title) {
-        JPanel card = new JPanel() {
-            @Override protected void paintComponent(Graphics g) {
-                Graphics2D g2 = smooth(g);
-                g2.setColor(PANEL);
-                g2.fillRoundRect(0, 0, getWidth(), getHeight(), 14, 14);
-                g2.dispose();
-            }
-        };
-        card.setOpaque(false);
+        JPanel card = app.roundCard(null);
         card.setLayout(new BoxLayout(card, BoxLayout.Y_AXIS));
         card.setBorder(new EmptyBorder(12, 14, 14, 14));
-        card.setAlignmentX(Component.LEFT_ALIGNMENT);
         JLabel t = label(title.toUpperCase(), ACCENT, font(DISPLAY_FAMILY, Font.BOLD, 12));
         card.add(t);
         card.add(Box.createVerticalStrut(8));
@@ -203,18 +188,10 @@ final class HomeTab {
      * and updates the row when it finishes — the launcher never freezes at startup.
      */
     JComponent bedrockRow(String title, String family) {
-        JPanel card = new JPanel(new BorderLayout(12, 0)) {
-            @Override protected void paintComponent(Graphics g) {
-                Graphics2D g2 = smooth(g);
-                g2.setColor(PANEL);
-                g2.fillRoundRect(0, 0, getWidth(), getHeight(), 14, 14);
-                g2.dispose();
-            }
-        };
-        card.setOpaque(false);
+        JPanel card = app.roundCard(null);
+        card.setLayout(new BorderLayout(12, 0));
         card.setBorder(new EmptyBorder(14, 16, 14, 16));
         card.setMaximumSize(new Dimension(Integer.MAX_VALUE, 74));
-        card.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         JPanel txt = column();
         JLabel name = label(title, TEXT, font(DISPLAY_FAMILY, Font.BOLD, 16));
@@ -267,13 +244,11 @@ final class HomeTab {
                 g2.fillRoundRect(0, 0, getWidth(), getHeight(), 16, 16);
                 // selected profile's background photo (cover-fit, clipped, with a dark overlay for text)
                 Config.Profile sp = app.config.selected();
-                java.awt.image.BufferedImage banner = sp == null ? null : app.profilesTab.bannerFor(sp.bannerPath);
+                BufferedImage banner = sp == null ? null : app.profilesTab.bannerFor(sp.bannerPath);
                 if (banner != null) {
-                    java.awt.Shape oldClip = g2.getClip();
-                    g2.clip(new java.awt.geom.RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), 16, 16));
-                    double scl = Math.max(getWidth() / (double) banner.getWidth(), getHeight() / (double) banner.getHeight());
-                    int bw = (int) (banner.getWidth() * scl), bh = (int) (banner.getHeight() * scl);
-                    g2.drawImage(banner, (getWidth() - bw) / 2, (getHeight() - bh) / 2, bw, bh, null);
+                    Shape oldClip = g2.getClip();
+                    g2.clip(new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), 16, 16));
+                    cover(g2, banner, this);
                     g2.setPaint(new GradientPaint(0, 0, new Color(0, 0, 0, 210), getWidth(), 0, new Color(0, 0, 0, 120)));
                     g2.fillRect(0, 0, getWidth(), getHeight());
                     g2.setClip(oldClip);

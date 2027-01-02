@@ -75,6 +75,12 @@ tasks.register('packageExe', Exec) {
             '--main-jar', mainJar.get(),
             '--main-class', application.mainClass.get(),
             '--dest', out.absolutePath,
+            // Java keeps the launcher's loaded code in run/startup.jsa, so it opens faster (see FastStart.java).
+            // That only works if Java's own copy (classes.jsa) is made too, and making it needs java.exe to stay in.
+            '--jlink-options', '--strip-debug --no-man-pages --no-header-files --generate-cds-archive',
+            '--java-options', '-XX:+AutoCreateSharedArchive',
+            '--java-options', '-XX:SharedArchiveFile=$ROOTDIR\\run\\startup.jsa',
+            '--java-options', '-Dreality.startup=$ROOTDIR\\run\\startup.jsa',
             '--win-menu',
             '--win-shortcut',
             '--win-per-user-install'

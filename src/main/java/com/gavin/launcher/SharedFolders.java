@@ -4,7 +4,9 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
@@ -108,7 +110,7 @@ final class SharedFolders {
     static synchronized void linkProfileShortcuts(Config config) {
         Path profilesRoot = LauncherGui.ROOT.resolve("profiles").toAbsolutePath().normalize();
         try { Files.createDirectories(profilesRoot); } catch (IOException e) { return; }
-        java.util.Set<String> wanted = new java.util.HashSet<>();
+        Set<String> wanted = new HashSet<>();
         for (Config.Profile p : List.copyOf(config.profiles)) {
             if (p.gameDir == null || p.gameDir.isBlank()) continue;
             Path real = LauncherGui.ROOT.resolve(p.gameDir).toAbsolutePath().normalize();

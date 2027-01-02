@@ -9,10 +9,14 @@ import javax.swing.border.EmptyBorder;
 import java.awt.*;
 import java.awt.datatransfer.DataFlavor;
 import java.awt.datatransfer.Transferable;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -54,12 +58,12 @@ final class ScreenshotsTab {
         Set<Path> dirs = new LinkedHashSet<>();
         for (Config.Profile p : config.profiles) {
             Path d = LauncherGui.ROOT.resolve(p.gameDir).resolve("screenshots");
-            try { if (Files.isDirectory(d)) dirs.add(d.toRealPath()); } catch (java.io.IOException ignored) { }
+            try { if (Files.isDirectory(d)) dirs.add(d.toRealPath()); } catch (IOException ignored) { }
         }
         List<Path> out = new ArrayList<>();
         for (Path d : dirs) try (Stream<Path> s = Files.list(d)) {
             s.filter(f -> f.getFileName().toString().toLowerCase().endsWith(".png")).forEach(out::add);
-        } catch (java.io.IOException ignored) { }
+        } catch (IOException ignored) { }
         LauncherGui.newestFirst(out);
         return out;
     }
@@ -77,7 +81,7 @@ final class ScreenshotsTab {
         host.removeAll();
         count.setText(files.size() + (files.size() == 1 ? " screenshot" : " screenshots"));
         List<Path> page = files.subList(0, Math.min(shown, files.size()));
-        Map<Path, JLabel> tiles = new java.util.LinkedHashMap<>();
+        Map<Path, JLabel> tiles = new LinkedHashMap<>();
         for (Path f : page) {
             JLabel l = new JLabel(small.get(f));
             l.setHorizontalAlignment(SwingConstants.CENTER);
@@ -86,8 +90,8 @@ final class ScreenshotsTab {
             l.setPreferredSize(new Dimension(W, H));
             l.setToolTipText(f.getFileName().toString());
             l.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-            l.addMouseListener(new java.awt.event.MouseAdapter() {
-                @Override public void mouseClicked(java.awt.event.MouseEvent e) { open(f); }
+            l.addMouseListener(new MouseAdapter() {
+                @Override public void mouseClicked(MouseEvent e) { open(f); }
             });
             host.add(l);
             if (l.getIcon() == null) tiles.put(f, l);

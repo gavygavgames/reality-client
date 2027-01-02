@@ -59,9 +59,8 @@ final class ServerProps {
         catch (IOException ex) { app.info("Couldn't read the settings: " + ex.getMessage()); return; }
         if (running) all.add(new JLabel("Changes start working after you restart the server."), BorderLayout.SOUTH);
         Object[] options = {"Save", "Cancel"};
-        JOptionPane pane = new JOptionPane(all, JOptionPane.PLAIN_MESSAGE, JOptionPane.DEFAULT_OPTION, null, options, options[0]);
-        app.showTop(pane, "Settings of " + server);
-        if (!options[0].equals(pane.getValue())) return;
+        Object answer = app.ask(all, JOptionPane.PLAIN_MESSAGE, "Settings of " + server, options, options[0]);
+        if (!options[0].equals(answer)) return;
         try { put(dir, values); } catch (IOException ex) { app.info("Couldn't save the settings: " + ex.getMessage()); }
     }
 

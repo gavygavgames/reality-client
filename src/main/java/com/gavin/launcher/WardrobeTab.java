@@ -3,11 +3,19 @@ package com.gavin.launcher;
 import javax.imageio.ImageIO;
 import javax.swing.*;
 import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.io.File;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 
 import static com.gavin.launcher.Theme.*;
 
@@ -20,7 +28,7 @@ final class WardrobeTab {
 
     private PlayerPreview preview;
     private JPanel skinShelf, capeShelf;
-    private final java.util.Map<Path, Gif> shown = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<Path, Gif> shown = new ConcurrentHashMap<>();
     private volatile BufferedImage wornSkin, wornCape;
     private volatile Gif movingSkin, movingCape;
 
@@ -58,14 +66,14 @@ final class WardrobeTab {
         }
     }
 
-    private static java.util.List<Path> shelfFiles(String kind) {
+    private static List<Path> shelfFiles(String kind) {
         try (var s = Files.list(shelf(kind))) {
             return s.filter(f -> f.getFileName().toString().toLowerCase().matches(".*\\.(png|gif)")).sorted().toList();
-        } catch (java.io.IOException none) { return java.util.List.of(); }
+        } catch (IOException none) { return List.of(); }
     }
 
     /** The shelf copy with the same contents as this file, or null. */
-    private static Path onShelf(String kind, Path file) throws java.io.IOException {
+    private static Path onShelf(String kind, Path file) throws IOException {
         for (Path f : shelfFiles(kind)) if (Files.mismatch(f, file) == -1) return f;
         return null;
     }
@@ -73,8 +81,8 @@ final class WardrobeTab {
     /** Reality Tag doesn't send anything bigger to other players. */
     static final long MAX_BYTES = 1 << 20;
 
-    private Path toShelf(String kind, Path file, String name) throws java.io.IOException {
-        if (Files.size(file) > MAX_BYTES) throw new java.io.IOException("it is " + LauncherGui.humanSize(Files.size(file))
+    private Path toShelf(String kind, Path file, String name) throws IOException {
+        if (Files.size(file) > MAX_BYTES) throw new IOException("it is " + LauncherGui.humanSize(Files.size(file))
                 + ", and the most is 1 MB, so it can't slow the game down for others");
         Path same = onShelf(kind, file);
         if (same != null) return same;
@@ -111,9 +119,9 @@ final class WardrobeTab {
             movingSkin = moving(s); movingCape = moving(c);
             wornSkin = still(s); wornCape = still(c);
             for (String kind : new String[]{"skins", "capes"}) {
-                java.util.List<JComponent> tiles = new java.util.ArrayList<>();
+                List<JComponent> tiles = new ArrayList<>();
                 Path on = null;
-                try { Path w = kind.equals("skins") ? s : c; on = w == null ? null : onShelf(kind, w); } catch (java.io.IOException ignored) { }
+                try { Path w = kind.equals("skins") ? s : c; on = w == null ? null : onShelf(kind, w); } catch (IOException ignored) { }
                 for (Path f : shelfFiles(kind)) tiles.add(tile(kind, f, f.equals(on)));
                 SwingUtilities.invokeLater(() -> {
                     JPanel shelf = kind.equals("skins") ? skinShelf : capeShelf;
@@ -163,8 +171,8 @@ final class WardrobeTab {
         l.setBorder(BorderFactory.createLineBorder(on ? ACCENT : PANEL, 2));
         l.setToolTipText(name + (on ? " (on now)" : ": click to put it on") + ". Right-click for more");
         l.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        l.addMouseListener(new java.awt.event.MouseAdapter() {
-            @Override public void mouseReleased(java.awt.event.MouseEvent e) {
+        l.addMouseListener(new MouseAdapter() {
+            @Override public void mouseReleased(MouseEvent e) {
                 if (!l.contains(e.getPoint())) return;
                 if (SwingUtilities.isLeftMouseButton(e)) { if (!on) wear(kind, f); return; }
                 JPopupMenu menu = new JPopupMenu();
@@ -224,7 +232,7 @@ final class WardrobeTab {
                 Path saved = toShelf("capes", gif, video.getName().replaceAll("\\.[^.]+$", ""));
                 SwingUtilities.invokeLater(() -> wear("capes", saved));
             } catch (Exception ex) { msg = "The cape wasn't made: " + GameRunner.reason(ex); }
-            finally { if (gif != null) try { Files.deleteIfExists(gif); } catch (java.io.IOException ignored) { } }
+            finally { if (gif != null) try { Files.deleteIfExists(gif); } catch (IOException ignored) { } }
             String problem = msg;
             SwingUtilities.invokeLater(() -> { status.setText(""); if (problem != null) app.info(problem); });
         }, "video-cape").start();
@@ -315,7 +323,7 @@ final class WardrobeTab {
         root.add(Box.createVerticalStrut(18));
         root.add(app.heading("Official capes", "Pick which Minecraft cape is active on your account (everyone sees this)."));
         JComboBox<String> officialCapeBox = new JComboBox<>();
-        java.util.ArrayList<String> officialCapeIds = new java.util.ArrayList<>();
+        ArrayList<String> officialCapeIds = new ArrayList<>();
         JLabel officialCapeStatus = app.muted("");
         JPanel officialCapeRow = app.row();
         JButton loadCapes = app.smallButton("Show my official capes…");
@@ -436,7 +444,7 @@ final class WardrobeTab {
         if (src == null) return;
         boolean gif = src.getName().toLowerCase().endsWith(".gif");
         try {
-            java.awt.image.BufferedImage img = ImageIO.read(src);   // first frame for a GIF
+            BufferedImage img = ImageIO.read(src);   // first frame for a GIF
             if (img == null) { app.info("That file isn't a readable image."); return; }
             if (img.getWidth() != img.getHeight() && img.getHeight() * 2 != img.getWidth()) {
                 if (!app.confirm("A Minecraft skin is 64×64 (or legacy 64×32). Yours is " + img.getWidth() + "×"
@@ -506,7 +514,7 @@ final class WardrobeTab {
 
     /** Gives a new profile the Reality skin and cape your other profiles have. */
     void copyCosmeticsTo(Config.Profile target) {
-        for (var where : java.util.List.<java.util.function.Function<Config.Profile, Path>>of(this::skinFile, this::skinGifFile,
+        for (var where : List.<Function<Config.Profile, Path>>of(this::skinFile, this::skinGifFile,
                 this::capeFile, this::capeGifFile, p -> capeOff(capeFile(p)), p -> capeOff(capeGifFile(p)))) {
             for (Config.Profile p : app.config.profiles) {
                 if (p == target || !Files.exists(where.apply(p))) continue;
@@ -527,7 +535,7 @@ final class WardrobeTab {
         if (src == null) return;
         boolean gif = src.getName().toLowerCase().endsWith(".gif");
         try {
-            java.awt.image.BufferedImage img = ImageIO.read(src);   // first frame for a GIF
+            BufferedImage img = ImageIO.read(src);   // first frame for a GIF
             if (img == null) { app.info("That file isn't a readable image."); return; }
             if (img.getWidth() != 64 || img.getHeight() != 32) {
                 if (!app.confirm("A Minecraft cape is 64×32. Yours is " + img.getWidth() + "×" + img.getHeight()

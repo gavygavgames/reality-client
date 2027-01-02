@@ -5,6 +5,7 @@ import java.awt.*;
 import java.awt.datatransfer.StringSelection;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -144,9 +145,8 @@ final class ServerManager {
     }
 
     private Object choose(JComponent form, String title, Object... options) {
-        JOptionPane pane = new JOptionPane(form, JOptionPane.PLAIN_MESSAGE, JOptionPane.DEFAULT_OPTION, null, options, options[options.length - 1]);
-        tab.app.showTop(pane, title);
-        return pane.getValue();
+        Object answer = tab.app.ask(form, JOptionPane.PLAIN_MESSAGE, title, options, options[options.length - 1]);
+        return answer;
     }
 
     // ------------------------------------------------------------- address
@@ -206,7 +206,7 @@ final class ServerManager {
     }
 
     private void addFiles(Config.Server s, Path dir) {
-        for (java.io.File f : tab.app.pickFilesNative("Add mods to " + s.name, true, "jar")) {
+        for (File f : tab.app.pickFilesNative("Add mods to " + s.name, true, "jar")) {
             if (!f.getName().toLowerCase().endsWith(".jar")) continue;
             try {
                 Files.createDirectories(dir);

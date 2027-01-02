@@ -80,7 +80,7 @@ final class ModPage {
                 for (String url : page.pictures().stream().limit(MAX_PICTURES).toList()) {
                     if (Thread.interrupted()) return;
                     BufferedImage img;
-                    try { img = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(Launcher.getBytes(url))); }
+                    try { img = Launcher.getImage(url); }
                     catch (InterruptedException closed) { return; }
                     catch (Exception unreadable) { continue; }
                     if (img == null) continue;

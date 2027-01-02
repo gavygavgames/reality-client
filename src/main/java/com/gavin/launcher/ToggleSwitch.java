@@ -2,6 +2,8 @@ package com.gavin.launcher;
 
 import javax.swing.*;
 import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 
 import static com.gavin.launcher.Theme.*;
 
@@ -14,8 +16,8 @@ final class ToggleSwitch extends JComponent {
         setPreferredSize(new Dimension(46, 26));
         setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         setToolTipText(on ? "Enabled — click to disable" : "Disabled — click to enable");
-        addMouseListener(new java.awt.event.MouseAdapter() {
-            public void mouseClicked(java.awt.event.MouseEvent e) {
+        addMouseListener(new MouseAdapter() {
+            public void mouseClicked(MouseEvent e) {
                 ToggleSwitch.this.on = !ToggleSwitch.this.on;
                 repaint();
                 if (onToggle != null) onToggle.run();

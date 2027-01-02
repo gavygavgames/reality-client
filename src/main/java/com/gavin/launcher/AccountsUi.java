@@ -1,13 +1,19 @@
 package com.gavin.launcher;
 
 import com.google.gson.JsonObject;
-import javax.imageio.ImageIO;
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
 import java.awt.*;
+import java.awt.datatransfer.StringSelection;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 import static com.gavin.launcher.Theme.*;
 
@@ -41,7 +47,7 @@ final class AccountsUi {
      * plus "Add another account". Modal; returns the chosen account, or null if the
      * dialog was cancelled or "add" was picked (in which case the sign-in flow starts).
      */
-    Config.Account pickAccount(String title, java.util.List<Config.Account> options) {
+    Config.Account pickAccount(String title, List<Config.Account> options) {
         pickResult = null;
         pickAddRequested = false;
 
@@ -108,10 +114,10 @@ final class AccountsUi {
         txt.add(nm); txt.add(Box.createVerticalStrut(2)); txt.add(sb);
         card.add(txt, BorderLayout.CENTER);
 
-        card.addMouseListener(new java.awt.event.MouseAdapter() {
-            public void mouseClicked(java.awt.event.MouseEvent e) { onClick.run(); }
-            public void mouseEntered(java.awt.event.MouseEvent e) { card.setBackground(SELHOVER); }
-            public void mouseExited(java.awt.event.MouseEvent e) { card.setBackground(active ? SEL : PANEL); }
+        card.addMouseListener(new MouseAdapter() {
+            public void mouseClicked(MouseEvent e) { onClick.run(); }
+            public void mouseEntered(MouseEvent e) { card.setBackground(SELHOVER); }
+            public void mouseExited(MouseEvent e) { card.setBackground(active ? SEL : PANEL); }
         });
 
         JPanel wrap = clear(new BorderLayout());
@@ -172,8 +178,8 @@ final class AccountsUi {
         chev.setForeground(new Color(255, 255, 255, 175));
         pill.add(chev, BorderLayout.EAST);
 
-        pill.addMouseListener(new java.awt.event.MouseAdapter() {
-            @Override public void mousePressed(java.awt.event.MouseEvent e) { showAccountMenu(pill); }
+        pill.addMouseListener(new MouseAdapter() {
+            @Override public void mousePressed(MouseEvent e) { showAccountMenu(pill); }
         });
         return pill;
     }
@@ -198,11 +204,11 @@ final class AccountsUi {
         menu.show(anchor, 0, anchor.getHeight() + 2);
     }
 
-    final java.util.Map<String, java.awt.image.BufferedImage> headImgCache = new java.util.concurrent.ConcurrentHashMap<>();
+    final Map<String, BufferedImage> headImgCache = new ConcurrentHashMap<>();
 
     /** Scale the 8×8 head crisply (nearest-neighbor) so it stays pixel-sharp like Minecraft. */
-    ImageIcon scaledHead(java.awt.image.BufferedImage b, int size) {
-        java.awt.image.BufferedImage out = new java.awt.image.BufferedImage(size, size, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+    ImageIcon scaledHead(BufferedImage b, int size) {
+        BufferedImage out = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
         Graphics2D g = out.createGraphics();
         g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
         g.drawImage(b, 0, 0, size, size, null);
@@ -211,8 +217,8 @@ final class AccountsUi {
     }
 
     /** Crop a player's face (+ hat overlay) from their skin PNG into an 8×8 head image. */
-    java.awt.image.BufferedImage renderHead(java.awt.image.BufferedImage skin) {
-        java.awt.image.BufferedImage head = new java.awt.image.BufferedImage(8, 8, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+    BufferedImage renderHead(BufferedImage skin) {
+        BufferedImage head = new BufferedImage(8, 8, BufferedImage.TYPE_INT_ARGB);
         Graphics2D g = head.createGraphics();
         g.drawImage(skin, 0, 0, 8, 8, 8, 8, 16, 16, null);     // face layer
         g.drawImage(skin, 0, 0, 8, 8, 40, 8, 48, 16, null);    // hat overlay
@@ -226,7 +232,7 @@ final class AccountsUi {
      * all three. Shows the custom-skin/initial fallback first; a Settings → Skin image still wins.
      */
     /** Whole skins of the accounts, by uuid, once their head was loaded. */
-    final java.util.Map<String, BufferedImage> fullSkin = new java.util.concurrent.ConcurrentHashMap<>();
+    final Map<String, BufferedImage> fullSkin = new ConcurrentHashMap<>();
 
     void forgetSkin(String uuid) { fullSkin.remove(uuid.replace("-", "")); headImgCache.remove(uuid.replace("-", "")); }
 
@@ -245,7 +251,7 @@ final class AccountsUi {
         if (a == null || a.uuid == null || a.uuid.isBlank()) return;
         String uuid = a.uuid.replace("-", "");
         Runnable apply = () -> {
-            java.awt.image.BufferedImage b = headImgCache.get(uuid);
+            BufferedImage b = headImgCache.get(uuid);
             if (b == null || own) return;
             for (int i = 0; i < labels.length; i++)
                 if (labels[i] != null) labels[i].setIcon(scaledHead(b, sizes[i]));
@@ -258,15 +264,10 @@ final class AccountsUi {
                         "https://sessionserver.mojang.com/session/minecraft/profile/" + uuid);
                 com.google.gson.JsonObject prof = new com.google.gson.Gson().fromJson(profileJson, com.google.gson.JsonObject.class);
                 String b64 = prof.getAsJsonArray("properties").get(0).getAsJsonObject().get("value").getAsString();
-                String texJson = new String(java.util.Base64.getDecoder().decode(b64), java.nio.charset.StandardCharsets.UTF_8);
+                String texJson = new String(Base64.getDecoder().decode(b64), StandardCharsets.UTF_8);
                 com.google.gson.JsonObject tex = new com.google.gson.Gson().fromJson(texJson, com.google.gson.JsonObject.class);
                 String skinUrl = tex.getAsJsonObject("textures").getAsJsonObject("SKIN").get("url").getAsString();
-                java.net.HttpURLConnection con = (java.net.HttpURLConnection) new java.net.URI(skinUrl).toURL().openConnection();
-                con.setRequestProperty("User-Agent", "RealityClient/" + LauncherGui.VERSION);
-                con.setConnectTimeout(8000); con.setReadTimeout(8000);
-                con.setInstanceFollowRedirects(true);
-                java.awt.image.BufferedImage skin;
-                try (java.io.InputStream in = con.getInputStream()) { skin = ImageIO.read(in); }
+                BufferedImage skin = Launcher.getImage(skinUrl);
                 if (skin != null) { fullSkin.put(uuid, Gif.scaled(skin, skin.getWidth(), skin.getHeight())); headImgCache.put(uuid, renderHead(skin)); SwingUtilities.invokeLater(apply); }
             } catch (Exception ignored) { }   // offline / no skin → keep the fallback tile
         }, "account-head").start();
@@ -331,7 +332,7 @@ final class AccountsUi {
     }
 
     void showCodeDialog(Auth.DeviceCode dc) {
-        try { Desktop.getDesktop().browse(java.net.URI.create(dc.verificationUri)); } catch (Exception ignored) { }
+        try { Desktop.getDesktop().browse(URI.create(dc.verificationUri)); } catch (Exception ignored) { }
         codeDialog = new JDialog(app.frame, "Sign in with Microsoft", false);
         JPanel p = new JPanel();
         p.setBackground(BG);
@@ -357,10 +358,10 @@ final class AccountsUi {
         btns.setBackground(BG); btns.setAlignmentX(Component.LEFT_ALIGNMENT);
         JButton copy = app.smallButton("Copy code");
         copy.addActionListener(e -> Toolkit.getDefaultToolkit().getSystemClipboard()
-                .setContents(new java.awt.datatransfer.StringSelection(dc.userCode), null));
+                .setContents(new StringSelection(dc.userCode), null));
         JButton open = app.smallButton("Open page");
         open.addActionListener(e -> {
-            try { Desktop.getDesktop().browse(java.net.URI.create(dc.verificationUri)); } catch (Exception ignored) { }
+            try { Desktop.getDesktop().browse(URI.create(dc.verificationUri)); } catch (Exception ignored) { }
         });
         btns.add(copy); btns.add(open);
 
